@@ -5913,9 +5913,14 @@ permission; `addon/Polestar_Nav/CREDITS.md`).
   camera lost for over 0.3 s is looked for round about. Measured on wowf 1.60.1
   (71542): the game shows a map pin level with the character's feet, not on
   the ground at its place (seven pins 15 to 200 yd ahead on a slope: 0.08 px
-  rms taken as level, 17 px taken as on the ground). A sudden swing is not
-  believed until it has lasted 0.25 s: the marker can show a moved pin's last
-  place for a frame or two. `Render.Probe().steer` tells how it goes,
+  rms taken as level, 17 px taken as on the ground). For a frame or two after a
+  move the marker shows the pin's last place: the camera as it was tells which
+  of the two it is, either is a reading, and the step between them is eased out.
+  The view's turn follows the character's facing as it is, and the difference
+  between the two is evened out (not while the view is dragged round); the pin's
+  marker then gives the tilt. How many frames the marker is behind the view is
+  learnt from the facing while the view turns (`Steer.State().lag`) and made up
+  for. A sudden swing is not believed until it has lasted 0.25 s. `Render.Probe().steer` tells how it goes,
   and why the pin is not steered (`CanSteer`'s second result).
 
   Camera pose: the client exposes no camera pitch or yaw. The only
@@ -6090,7 +6095,8 @@ permission; `addon/Polestar_Nav/CREDITS.md`).
   the view) and `savedPitch` (the `cameraSavedPitch` setting, if the client
   has it), printed by the probe to learn how an off-screen marker is pinned
   and whether the client keeps the tilt anywhere. `/polestar trail record`
-  watches for 44 seconds through four prompted steps (a normal view, tilted
+  watches 40 seconds of any play at every paint while the pin is steered
+  (`STEERED_FIELDS`), else watches for 44 seconds through four prompted steps (a normal view, tilted
   all the way down, all the way up, a zoom) and keeps 25 samples a second of
   the marker's place, its clamped and valid flags and distance, the facing,
   zoom and saved tilt in `PolestarDB.trailRecording`; it sets and steers

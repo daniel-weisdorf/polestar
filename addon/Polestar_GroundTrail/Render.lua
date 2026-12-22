@@ -3075,6 +3075,9 @@ local RECORD_STEPS = {
 	{ 10, "4 of 4 (10 s): back to a normal view, then turn one slow full circle." },
 }
 local RECORD_FIELDS = "t,step,facing,markerX,markerY,clamped,valid,shown,distance,isPin,savedPitch,savedDistance,zoom,mouselook,leftButton,playerX,playerY,pinX,pinY,trailPitch,measured"
+-- While the trail's pin is steered: one step, any play, every paint, for how smoothly and how high the trail lies.
+local STEERED_SECONDS = 40
+local STEERED_FIELDS = "t,facing,markerX,markerY,distance,playerX,playerY,floor,pinX,pinY,pinAge,pinFloor,zoom,mouselook,leftButton,speed,trailYaw,trailPitch,lag,old"
 local recording
 
 local function flag(v)
@@ -3082,9 +3085,34 @@ local function flag(v)
 	return v and 1 or 0
 end
 
+local function steeredSample(r, t)
+	if t > STEERED_SECONDS then
+		recording = nil
+		ns.DB().trailRecording = r.out
+		ns.Print(("trail record: done, %d samples. Type /reload now so the game saves them."):format(#r.out.samples))
+		return
+	end
+	local N = C_Navigation
+	local f = N and markerRead(N.GetFrame)
+	local x, y
+	if f then x, y = markerCenter(f) end
+	local c, px, py = playerPosition()
+	local walk = ns.Nav and ns.Nav.walk
+	local s = Trail.Steer.State()
+	r.out.samples[#r.out.samples + 1] = {
+		t, ownFacing() or false, x or false, y or false, N and markerRead(N.GetDistance) or false,
+		c and px or false, c and py or false, c and call(walk and walk.Floor, c, px, py) or false,
+		s.x or false, s.y or false, s.at and clock - s.at or false, s.feet or false,
+		GetCameraZoom and GetCameraZoom() or false,
+		flag(IsMouselooking and IsMouselooking()), flag(IsMouseButtonDown and IsMouseButtonDown("LeftButton")),
+		ownSpeed() or false, camState.yaw or false, camState.pitch or false, s.lag, flag(s.old),
+	}
+end
+
 local function recordSample()
 	local r = recording
 	local t = clock - r.t0
+	if r.steered then return steeredSample(r, t) end
 	local step, ends = #RECORD_STEPS + 1, 0
 	for i = 1, #RECORD_STEPS do
 		ends = ends + RECORD_STEPS[i][1]
@@ -3153,14 +3181,19 @@ function Render.Record()
 		ns.Print("trail record: the game shows no waypoint marker to record. Switch Blizzard waypoint on (Settings, Guide, Arrow & routes) or track something, then try again.")
 		return false
 	end
+	local steered = Trail.Steer and Trail.Steer.Active() or false
 	local total = 0
 	for i = 1, #RECORD_STEPS do total = total + RECORD_STEPS[i][1] end
-	recording = { t0 = clock, last = -1, out = {
-		version = 1, fields = RECORD_FIELDS, samples = {},
+	recording = { t0 = clock, last = -1, steered = steered, out = {
+		version = 1, fields = steered and STEERED_FIELDS or RECORD_FIELDS, samples = {},
 		width = gr:GetWidth(), height = gr:GetHeight(), scale = gr:GetEffectiveScale(),
 		fov = fov(), build = GetBuildInfo and select(1, GetBuildInfo()) or false,
 		smartPivot = cvar("cameraPivot") or false, follow = cvar("cameraSmoothStyle") or false,
 	} }
+	if steered then
+		ns.Print(("trail record: %d seconds. Run about: straight on, turning and tilting the view, and up and down a slope."):format(STEERED_SECONDS))
+		return true
+	end
 	ns.Print(("trail record: %d seconds in four steps. Follow the lines as they come."):format(total))
 	return true
 end

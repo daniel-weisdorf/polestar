@@ -155,6 +155,58 @@ emit({ own = own, ownWhy = ownWhy, marker = Trail.Steer.Active(), markerWhy = se
 		markerWhy: '"Show the way with the game\'s marker" is on', atStop: true });
 });
 
+test('while the marker still shows a moved pin where it was, the camera is read from there and does not jump', () => {
+	const out = run(`begin()
+local S = Trail.Steer; S.Reset()
+local st, w, h = { pitch = .35, yaw = 0 }, 1600, 900
+local f, worst, last, hops = Trail.Focal(90, h), 0, nil, S.State().hops
+local xs, stale, sx, sy = 0, 0, nil, nil
+for i = 1, 600 do
+ xs = xs + 7 / 60 -- running at the pin, which is moved on again and again
+ local p = S.State(); local x, y
+ if p.x and (p.x ~= sx or p.y ~= sy) and stale == 0 then stale = sx and 3 or 0; if not sx then sx, sy = p.x, p.y end end
+ if stale > 0 then stale = stale - 1; if stale == 0 then sx, sy = p.x, p.y end end
+ local tilt = .35 + .15 * math.sin(i / 9)
+ local cam = Trail.Camera(0, tilt, 15, f, w, h, Trail.PivotHeight())
+ if sx then x, y = Trail.Project(cam, sx - (W.px + xs), sy - W.py, 0) end
+ local _, pitch = S.Read(st, 0, W.px + xs, W.py, x, y, nil, 15, f, w, h, 0, 0, false, i / 60, 1 / 60)
+ if i > 30 then worst = math.max(worst, math.abs((_ and pitch or 9) - tilt)) end
+end
+local moved = S.State().hops - hops
+S.Reset()
+emit({ worst = math.deg(worst), moved = moved })`);
+	assert.ok(out.moved >= 3, `moved ${out.moved} times`);
+	assert.ok(out.worst < 0.1, `off by ${out.worst} degrees`);
+});
+
+test('a marker shaking sideways does not shake the far end of the trail', () => {
+	const out = run(`begin()
+local S = Trail.Steer; S.Reset()
+local st, w, h = { pitch = .35, yaw = 0 }, 1600, 900
+local f, lo, hi, plo, phi = Trail.Focal(90, h), 9, -9, 9, -9
+for i = 1, 240 do
+ local p = S.State(); local x, y
+ local cam = Trail.Camera(0, .35, 15, f, w, h, Trail.PivotHeight())
+ if p.x then x, y = Trail.Project(cam, p.x - W.px, p.y - W.py, 0); x = x + (i % 2 == 0 and 5 or -5) end
+ local yaw, pitch = S.Read(st, 0, W.px, W.py, x, y, nil, 15, f, w, h, 0, 0, false, i / 60, 1 / 60)
+ if i > 60 then lo, hi, plo, phi = math.min(lo, yaw), math.max(hi, yaw), math.min(plo, pitch), math.max(phi, pitch) end
+end
+S.Reset()
+emit({ yaw = (hi - lo) * f, pitch = (phi - plo) * f })`);
+	assert.ok(out.yaw < 3 && out.pitch < 1, JSON.stringify(out));
+});
+
+test('trail record watches any play while the pin is steered', () => {
+	const out = run(`begin()
+local R = Polestar.WorldTrail.Render
+local began = R.Record()
+for i = 1, 60 * 42 do frame() end
+local rec = Polestar.DB().trailRecording
+emit({ began = began, over = not R.Recording(), n = #rec.samples, width = #rec.samples[9], fields = select(2, rec.fields:gsub(',', ',')) + 1 })`);
+	assert.ok(out.began && out.over && out.n > 1000, JSON.stringify(out));
+	assert.equal(out.width, out.fields);
+});
+
 test('a pin the game leaves at the height the feet had is read there once its distance shows it', () => {
 	const out = run(`begin()
 local S = Trail.Steer; S.Reset()
