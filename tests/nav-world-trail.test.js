@@ -966,6 +966,32 @@ test('down a capital street the maps mark indoor city the sight check sees the w
  `)>0);
 });
 
+// Orgrimmar, 0.5.1: the trail stopped 30 yd ahead at the foot of a hill, and at the player's feet under a wooden
+// tower. The maps mark ground indoor under whatever hangs over it, so a street changes its mark every few yards, and
+// each change was taken for a wall.
+test('a roofed patch of an open street is no wall where one can walk onto it, nor is the one the player stands under', () => {
+ assert.ok(runtime(bakedFixture + `
+ UIParent:SetSize(140,140); NS.ApplyPreset("lantern"); Polestar.Set("nav.worldTrailLength",50)
+ W.py=0; W.facing=.6; W.route={legs={{kind="walk",current=true,pts={{0,0,0},{0,60,0},{0,60,60}}}}}
+ bake()
+ local from,to=25,40 -- the ground between is marked indoor; the player stands at 10
+ W.engine(function(c,x,y,out) out[1],out[-1]=0,x>=from and x<to and 2 or 0; return 1 end)
+ local function settle() NS.Terrain.Reset(); for _=1,80 do frame(.05) end end
+ W.sight=function() return true end
+ enable(); settle()
+ local s=R.Sight()
+ near(s.visible,50,"over a roofed patch one can walk onto, the street stays in view",.01)
+ near(s.drawn,50,"and the trail is drawn the whole length",.01)
+ W.sight=function() return false end; settle()
+ ok(s.visible and s.visible<30,"behind a wall the maps have, a room stays out of view: "..tostring(s.visible))
+ W.sight=nil; settle()
+ ok(s.visible and s.visible<30,"and where the maps cannot tell: "..tostring(s.visible))
+ from,to=-100,16; settle()
+ ok(not IsIndoors(),"the client says outdoors")
+ near(s.visible,50,"out from under what hangs over the player the street is in view",.01)
+ `)>0);
+});
+
 // Camera tilt. The mock marker is the waypoint at world (200, 0) seen through
 // the real camera (W.yaw, W.pitch); the trail's camera must agree with it, or
 // draw nothing. Synthetic round-trips share the solver's camera model: they

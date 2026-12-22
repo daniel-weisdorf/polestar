@@ -377,9 +377,14 @@ local function restoreTracking()
 end
 
 -- Whether the ground trail may move the pin about (Polestar_GroundTrail/Steer.lua): one set for the trail alone,
--- still in the game. Not one that shows the player the way (their own setting, the game's marker, Waypoint UI's).
+-- still in the game. Not one that shows the player the way (their own setting, the game's marker, Waypoint UI's):
+-- false, and why.
 function Bridges.CanSteer()
-	return blizzardSet and selfPin and not markerOn and not wuiSet and ourPin() or false
+	if wuiSet then return false, "Waypoint UI has it" end
+	if not (blizzardSet and ourPin()) then return false, "none of Polestar's is set" end
+	if markerOn then return false, "\"Show the way with the game's marker\" is on" end
+	if not selfPin then return false, "\"Blizzard waypoint\" is on" end
+	return true
 end
 
 -- Moves that pin to a place on a map (0-1). True when the game took it.

@@ -146,11 +146,13 @@ emit({ kept = W.pin == theirs, active = Trail.Steer.Active() })`);
 test('the player\'s own waypoint setting and the game\'s marker keep the pin where the route leads', () => {
 	const out = run(`Polestar.Set("nav.blizzardWaypoint", true); begin()
 local own = Trail.Steer.Active()
+local ownWhy = Polestar.WorldTrail.Render.ProbeLine():match('pin not steered %((.-)%);')
 Polestar.Set("nav.blizzardWaypoint", false); Polestar.Set("nav.gameMarker", true)
 for i = 1, 60 do frame() end
 local _, x, y = nav.mapPoint(600, 0)
-emit({ own = own, marker = Trail.Steer.Active(), atStop = math.abs(W.pin.position.x * 100 - x) + math.abs(W.pin.position.y * 100 - y) < .01 })`);
-	assert.deepEqual(out, { own: false, marker: false, atStop: true });
+emit({ own = own, ownWhy = ownWhy, marker = Trail.Steer.Active(), markerWhy = select(2, Trail.Steer.Active()), atStop = math.abs(W.pin.position.x * 100 - x) + math.abs(W.pin.position.y * 100 - y) < .01 })`);
+	assert.deepEqual(out, { own: false, ownWhy: '"Blizzard waypoint" is on', marker: false,
+		markerWhy: '"Show the way with the game\'s marker" is on', atStop: true });
 });
 
 test('a pin the game leaves at the height the feet had is read there once its distance shows it', () => {

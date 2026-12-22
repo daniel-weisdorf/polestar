@@ -42,9 +42,11 @@ end
 
 local function bridges() return ns.Nav and ns.Nav.bridges end
 
+-- Whether the pin may be steered; false, and why not.
 function Steer.Active()
 	local B = bridges()
-	return not Steer.off and B and B.CanSteer and B.CanSteer() or false
+	if Steer.off or not (B and B.CanSteer) then return false, "off" end
+	return B.CanSteer()
 end
 
 function Steer.Reset()
@@ -54,7 +56,8 @@ end
 
 -- What Render.Probe tells of it.
 function Steer.State()
-	return { active = Steer.Active(), hops = stats.hops, refused = stats.refused, lost = stats.lost, reads = stats.reads,
+	local active, why = Steer.Active()
+	return { active = active, why = why, hops = stats.hops, refused = stats.refused, lost = stats.lost, reads = stats.reads,
 		blind = blind, frozen = Trail.pinLeft, x = pin and pin.x, y = pin and pin.y }
 end
 

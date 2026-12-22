@@ -3394,13 +3394,15 @@ function Render.ProbeLine()
 	local s = p.steer
 	local steer = s and s.active and ("pin steered: %d moves, %d readings, %d refused, lost %d times, unseen for %s s, %s"):format(
 		s.hops, s.reads, s.refused, s.lost, n(s.blind),
-		s.frozen == nil and "pins not seen to be left behind or not" or s.frozen and "pins left at their height" or "pins kept level") or "pin not steered"
+		s.frozen == nil and "pins not seen to be left behind or not" or s.frozen and "pins left at their height" or "pins kept level")
+		or "pin not steered" .. (s and s.why and " (" .. tostring(s.why) .. ")" or "")
+	local long = p.drawn and ("drawn for %s yd%s"):format(n(p.drawn), p.visible and (", %s in view"):format(n(p.visible)) or "") or "drawn"
 	return ("trail probe: mode %s (the trail's waypoint %s), trail %s; tilt %s, pitch %s, yaw %s, facing %s, from %s; tracking %s, marker %s, %s%s, bearing %s, lift %s, height %s (%s), flat %s, the game's distance %s; %s; mouse tilt %s; pitch fixed by %s; feet %s (jump key %s); smart pivot %s; saved pitch %s; pinning rule %s%s; zoom %s, fov %s, scale %s%s, heights %s%s; %s"):format(
 		tostring(p.mode), NS.Settings().waypoint and "on" or "off", tostring(p.trail), tostring(p.tilt), n(p.pitch), n(p.yaw), n(p.facing), tostring(p.source), tostring(p.tracking), n(p.markerX), n(p.markerY),
 		p.offScreen and " (off screen)" or "", n(p.markerBearing), n(p.lift), n(p.height), p.steer and p.steer.active and "steered" or p.pinLevel and "level" or "worked out", n(p.flat), n(p.navDistance), steer, rate, anchor, feet,
 		p.jumpKeys and "readable" or "not readable", p.smartPivot and "on" or "off", tostring(p.savedPitch),
 		tostring(p.pinRule), pins, n(p.zoom), n(p.fov), n(p.scaleUsed), p.scale and (" (%s by the pin's marker)"):format(n(p.scale)) or "",
-		tostring(p.heightSource), route, p.why and "not drawn: " .. tostring(p.why) or "drawn")
+		tostring(p.heightSource), route, p.why and "not drawn: " .. tostring(p.why) or long)
 end
 
 -- The snapshot of the baked leg the arrow took (T: Nav/Walk.lua's Walk.trail; Walk.WorldTrail asks for it the

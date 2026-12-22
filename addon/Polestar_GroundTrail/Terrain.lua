@@ -511,6 +511,15 @@ local RUN = 2               -- blocked cells in a row that block a ray (a lone t
 -- the game keeps the boom clear; the rest of the ray, beside the player too,
 -- is tested.
 local BOOM = 2
+-- Whether one could walk straight from (x1, y1, z1) to (x2, y2, z2): the router's own check, whose maps do have
+-- the walls. A mark that changes where one can is no wall but something overhead: the maps mark ground indoor
+-- under an awning, a bridge or a ledge of rock too (in Orgrimmar, patches of every street).
+local function walks(x1, y1, z1, x2, y2, z2)
+	local h = here
+	if not (h and h.E and type(h.E.Sight) == "function") then return false end
+	local ok, can = pcall(h.E.Sight, h.map, x1, y1, z1, x2, y2, z2, nil, true)
+	return ok and can == true
+end
 -- A run of `solid` cells with nothing walkable, the ray at least as low as `lowest` over it, is a wall or rock if
 -- the ground `after` it is about as high as the ground before it (or higher) and the ray went low over it; it is
 -- the drop below a ledge or a steep bank if the ground after is lower: the ray passes over it.
@@ -520,8 +529,11 @@ local function isWall(solid, after, ground, lowest)
 	return lowest < ground + WALL
 end
 function Terrain.Sees(ex, ey, ez, tx, ty, tz, eyeIndoor, groundZ, bx, by)
+	local wet = wantWater()
+	-- The client has the player outdoors: a roofed mark where the ray starts is no room, only something overhead.
+	local free = not eyeIndoor
 	if groundZ then
-		local _, marks = closest(Terrain.Cell(bx or ex, by or ey), groundZ, wantWater())
+		local _, marks = closest(Terrain.Cell(bx or ex, by or ey), groundZ, wet)
 		if marks then eyeIndoor = indoor(marks) end
 	end
 	local dx, dy = tx - ex, ty - ey
@@ -537,6 +549,7 @@ function Terrain.Sees(ex, ey, ez, tx, ty, tz, eyeIndoor, groundZ, bx, by)
 	local run, lastKey = 0, nil          -- blocked cells in a row (walls the maps draw, hills)
 	local solid, solidKey, lowest = 0, nil, huge -- a run of cells with nothing walkable, undecided
 	local ground = groundZ or (ez - 2)   -- the ground the ray last passed over
+	local ox, oy, oz = bx or ex, by or ey, ground -- the last ground in the open under it, or the player's
 	while t < len - STEP do
 		local f = t / len
 		local sx, sy = ex + dx * f, ey + dy * f
@@ -555,7 +568,12 @@ function Terrain.Sees(ex, ey, ez, tx, ty, tz, eyeIndoor, groundZ, bx, by)
 		end
 		local hr = ez + (tz - ez) * f
 		if onBoom then
-			-- Kept clear by the game's own camera collision.
+			-- Kept clear by the game's own camera collision: whatever the ground under it is marked, the view is
+			-- in the open over it, and goes on from there.
+			local z, marks = closest(Terrain.Cell(sx, sy), ground, wet)
+			if z and abs(z - ground) <= BELOW and not water(marks) then
+				eyeIndoor, ox, oy, oz = indoor(marks), sx, sy, z
+			end
 		elseif cell == false then
 			if key ~= solidKey then solid, solidKey = solid + 1, key end
 			if hr < lowest then lowest = hr end
@@ -580,6 +598,11 @@ function Terrain.Sees(ex, ey, ez, tx, ty, tz, eyeIndoor, groundZ, bx, by)
 			local open
 			if top then
 				open = water(topMarks) or indoor(topMarks) == eyeIndoor
+				if not open and (free and eyeIndoor or walks(ox, oy, oz, sx, sy, top)) then
+					-- Out from under what is overhead, or in under it, and no wall between.
+					open, eyeIndoor, free = true, not eyeIndoor, false
+				end
+				if open and not water(topMarks) then ox, oy, oz = sx, sy, top end
 			else
 				open = not above -- only ground far below: open air over a drop
 			end

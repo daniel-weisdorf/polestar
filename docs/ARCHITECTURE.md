@@ -5865,6 +5865,12 @@ permission; `addon/Polestar_Nav/CREDITS.md`).
   nothing was said against the line).
   `Render.Probe()` distinguishes `heightSource`, `floorSource` and
   `sourceAlong`; height coverage/rise are absent for the level trail.
+  The line-of-sight test (`Terrain.Sees`) takes a change of the maps' indoor
+  mark for a wall, but the maps mark ground indoor under anything that hangs
+  over it (patches of Orgrimmar's streets). So a change is no wall where the
+  router can walk straight across it (`Path.Sight`), nor where the view leaves
+  what hangs over the player or the camera's boom while the client says
+  outdoors. The probe line says how far the trail is drawn and is in view.
   Terrain reads serve two things: those heights, where there is no baked
   strip, and the optional line-of-sight test. Beside a baked strip nothing is
   read for heights, and with sight disabled no Terrain entry point is called
@@ -5909,7 +5915,8 @@ permission; `addon/Polestar_Nav/CREDITS.md`).
   the ground at its place (seven pins 15 to 200 yd ahead on a slope: 0.08 px
   rms taken as level, 17 px taken as on the ground). A sudden swing is not
   believed until it has lasted 0.25 s: the marker can show a moved pin's last
-  place for a frame or two. `Render.Probe().steer` tells how it goes.
+  place for a frame or two. `Render.Probe().steer` tells how it goes,
+  and why the pin is not steered (`CanSteer`'s second result).
 
   Camera pose: the client exposes no camera pitch or yaw. The only
   world-to-screen reference is the navigation marker (`C_Navigation.GetFrame`
