@@ -485,15 +485,6 @@ function Terrain.PlaceLift(map, px, py, now, allowRead, toward, away, feet, gues
 	return lift, flat, PLACE_SLACK / flat
 end
 
--- The walking maps' ground at (x, y) nearest the height `near`, or nil where they do not say (PlaceLift's gate).
-function Terrain.PlaceGround(map, px, py, now, allowRead, x, y, near)
-	if not Terrain.Begin(map, px, py, now, allowRead) then return nil end
-	local wet = wantWater()
-	if here and here.fmt6 then return (fmt6Height(here, x, y, near, wet)) end
-	local cell = Terrain.Cell(x, y)
-	return cell and closest(cell, near, wet) or nil
-end
-
 ---------------------------------------------------------------------------
 -- Line of sight
 ---------------------------------------------------------------------------

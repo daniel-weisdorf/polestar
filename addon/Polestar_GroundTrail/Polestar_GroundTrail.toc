@@ -31,5 +31,6 @@
 Looks.lua
 Math.lua
 Terrain.lua
+Steer.lua
 Render.lua
 Intro.lua

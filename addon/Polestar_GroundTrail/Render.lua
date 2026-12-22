@@ -1,5 +1,6 @@
 -- Camera-only world painter, adapted from accepted ForeverSparkleTrail 0.4.8.
--- No map painters, waypoint ownership or steering. Loaded on demand (Polestar_GroundTrail) once the trail is
+-- No map painters or waypoint ownership (the trail's own pin is steered through Nav/Bridges.lua: Steer.lua).
+-- Loaded on demand (Polestar_GroundTrail) once the trail is
 -- on: Nav/WorldTrail.lua in Polestar is its door, and starts and stops it (Render.Start, Render.Stop).
 local ns = Polestar
 local NS = ns.WorldTrail
@@ -308,12 +309,13 @@ local TOO_NEAR = "the marker's place is near by and under the view: no tilt can 
 -- the yaw and the pitch that put the waypoint where the marker shows are
 -- solved, so the trail keeps to the ground however the camera is tilted.
 --
--- The marker stands on the ground at the waypoint, and that ground's height
--- above the feet is known when the waypoint ends an accepted baked walking
--- leg (the strip's last sample) or a route whose points carry their heights
--- (the 3D walking maps'), as long as the game's distance to it agrees
--- (riseHolds): the tilt is then solved on every paint, whatever moved the
--- camera, and nothing below applies. Otherwise it is taken as level. What
+-- The game shows a map pin level with the character's feet (Steer.lua), or it
+-- may leave it at the height they had when it was set, and its distance says
+-- so (pinLevel): the tilt is then solved on every paint, whatever moved the
+-- camera, and nothing below applies. Where the distance says the marker is
+-- not there, it is taken to stand on the ground at the waypoint, whose height
+-- above the feet is only known when the waypoint ends an accepted baked
+-- walking leg (the strip's last sample); otherwise it is taken as level. What
 -- that leaves out (a far waypoint over a hill, a floor the strip does not
 -- follow) is `lift`: while the player moves without touching the camera the
 -- pitch does not change, so there the pitch holds and the marker's drift on
@@ -434,15 +436,12 @@ local function overWorld()
 	return nil
 end
 
-local CURSOR_TURN = 0.05  -- radians turned under mouselook before the cursor's travel is judged
-local CURSOR_LEAST = 20   -- cursor units a radian of it takes at the least (rateOf's limit)
-
 -- Every frame (the cursor's travel is per frame, and gamepad stick axes are sampled per frame).
 local function trackMouse(elapsed)
 	local dx, dy = call(GetCursorDelta)
 	local readable = type(dx) == "number" and type(dy) == "number" and not secret(dx, dy)
+	if readable then mouse.hasCursor = true end
 	local looking = IsMouselooking and IsMouselooking() and true or false
-	mouse.readable = mouse.readable or readable
 	local left = not looking and IsMouseButtonDown and IsMouseButtonDown("LeftButton") and true or false
 	-- A left drag moves the camera only when it starts on the world, not on a UI window or slider.
 	if left and not mouse.left then mouse.leftWorld = overWorld() end
@@ -464,11 +463,7 @@ local function trackMouse(elapsed)
 	local facing = looking and readable and ownFacing() or nil
 	if facing and mouse.facing then
 		local df = (facing - mouse.facing + math.pi) % (2 * math.pi) - math.pi
-		mouse.travel, mouse.turned = mouse.travel + math.abs(dx), mouse.turned + math.abs(df) -- for the probe, too
-		-- The cursor's travel is only gone by where it has been seen to go with the character's turning: wowf 1.60.1
-		-- tells of next to none under mouselook (103 units over 90 radians), and every tilt there would be taken
-		-- for a view held still.
-		mouse.cursorLive = mouse.turned >= CURSOR_TURN and mouse.travel >= CURSOR_LEAST * mouse.turned
+		mouse.travel, mouse.turned = mouse.travel + math.abs(dx), mouse.turned + math.abs(df) -- for the probe
 		mouse.turn = stroke(mouse.turns, dx, df, SEGMENT) or mouse.turn
 	else
 		mouse.turn = endStroke(mouse.turns, SEGMENT, true) or mouse.turn
@@ -774,18 +769,16 @@ local function dragging()
 		or mouse.pad.looking or mouse.pitchKey) and true or false
 end
 
--- Second result: a drag is on and the cursor says the view is still, but it is not known to tell of a drag's
--- travel (mouse.cursorLive), so its word is not taken: the pitch is measured, not held.
 local function cameraMoving(zoom)
-	local moving, unsure = dragging(), false
+	local moving = dragging()
 	-- In live WoW (where cursor deltas are readable), simply holding Right/Left mouse button to
 	-- steer or run with zero vertical cursor movement does NOT tilt camera pitch. Keep pitch
 	-- locked and stiff when no vertical drag happened recently, while allowing a short settle
 	-- window after any real vertical tilt so camera pitch never locks stale.
 	local recentPitchDrag = mouse.pitchMovedAt and (clock - mouse.pitchMovedAt) < 0.25
-	if moving and mouse.readable and not mouse.blind and not mouse.pitchKey and not mouse.pad.looking
+	if moving and mouse.hasCursor and not mouse.blind and not mouse.pitchKey and not mouse.pad.looking
 		and math.abs(mouse.dy or 0) == 0 and not recentPitchDrag then
-		moving, unsure = false, not mouse.cursorLive
+		moving = false
 	end
 	if camState.zoom ~= zoom then
 		local prev = camState.zoom
@@ -795,7 +788,7 @@ local function cameraMoving(zoom)
 			moving = true
 		end
 	end
-	return moving and true or false, unsure
+	return moving and true or false
 end
 
 -- Moving over the ground, or in the air above it (a jump, a fall): the
@@ -884,84 +877,42 @@ local function atRouteEnd(path, px, py, gx, gy, flat)
 	return math.abs(de - flat) <= math.max(GOAL_NEAR, flat * 0.05)
 end
 
+-- The ground at the waypoint above the feet, when the baked leg ends there.
+local function pinRise(path, gx, gy, baseZ)
+	if not (baseZ and path and path.strip and path.coverage >= path.total - 1) then return 0 end
+	local ex, ey = path.xs[path.n] - gx, path.ys[path.n] - gy
+	if ex * ex + ey * ey > 100 then return 0 end
+	local z = Trail.BakedHeight(path, path.coverage)
+	return z and z - baseZ or 0
+end
+
+-- The marker's height above the feet where the game's distance to it bears out that it stands level with them, or
+-- where they were when the pin was set (camState.pinFeet); nil where it says the marker is somewhere else, or which
+-- of the two cannot be told, the feet's height not being known.
+local LEVEL_SLACK = 0.25 -- yards the two distances may differ by
+local function pinLevel(d2, d3, feet)
+	if not feet and Trail.pinLeft ~= false then return nil end
+	camState.pinFeet = camState.pinFeet or feet
+	local h = Trail.PinHeight(feet, camState.pinFeet, d2, d3)
+	return (not d3 or math.abs(math.sqrt(d2 * d2 + h * h) - d3) <= LEVEL_SLACK) and h or nil
+end
+
+-- Whether a held pitch's height for the marker (dz) can be, by the game's distance to it: one that would put it
+-- further off than the game says is a tilt not seen, not a height.
+local function believable(dz, d2, d3)
+	return not d3 or math.sqrt(d2 * d2 + dz * dz) <= d3 + 0.05
+end
+
 -- The ground under the feet where no heights are sampled along the way: the route's own there, or nil off it.
-local function routeFloor(path, c, px, py, along)
+local function routeFloor(path, c, px, py)
 	if not (path and path.zs) or path.unrouted then return nil end
-	local at, off = Trail.Nearest(path, c, px, py, along or camState.floorAt)
+	local at, off = Trail.Nearest(path, c, px, py, camState.floorAt)
 	camState.floorAt = at
 	return at and off <= GOAL_NEAR and Trail.RouteZ(path, at) or nil
 end
 
--- The ground at the waypoint above the feet, and whether it is known: from the baked leg's strip when that ends
--- there, else from the height the walking router gave the route's own end (`route`: the whole route, where `path`
--- is only the stretch of it sampled ahead). Both are heights in the world, as baseZ is.
--- A route's end with no height of its own is looked up on the walking maps (PlaceGround), nearest the last height
--- the route has (or the feet, where it has none): once found it stands for that pin, else it is asked for again
--- every second.
-local function endGround(route, c, px, py, gx, gy, baseZ)
-	if camState.endZ or clock < (camState.endAskAt or 0) then return camState.endZ end
-	camState.endAskAt = clock + 1
-	local n, zs = route.n, route.zs
-	while zs and n > 1 and type(zs[n]) ~= "number" do n = n - 1 end
-	local T = NS.Terrain
-	if T and T.PlaceGround and camState.reads then
-		camState.endZ = T.PlaceGround(c, px, py, clock, camState.reads, gx, gy, zs and type(zs[n]) == "number" and zs[n] or baseZ)
-	end
-	return camState.endZ
-end
-
-local function pinRise(path, route, c, px, py, gx, gy, baseZ)
-	if not baseZ then return 0, false end
-	if path and path.strip and path.coverage >= path.total - 1 then
-		local ex, ey = path.xs[path.n] - gx, path.ys[path.n] - gy
-		if ex * ex + ey * ey <= 100 then
-			local z = Trail.BakedHeight(path, path.coverage)
-			if z then return z - baseZ, true end
-		end
-	end
-	if route and not route.unrouted then
-		local n = route.n
-		local ex, ey, z = route.xs[n] - gx, route.ys[n] - gy, route.zs and route.zs[n]
-		if ex * ex + ey * ey <= GOAL_NEAR * GOAL_NEAR then
-			if type(z) ~= "number" then z = endGround(route, c, px, py, gx, gy, baseZ) end
-			if z then return z - baseZ, true end
-		end
-	end
-	return 0, false
-end
-
--- Whether the game's own distance to the marker bears out a height known for its place. It does not where the
--- game stands the marker on another surface (the hill over a cave), or the feet are taken for another floor's:
--- the height is then left to be learnt from the marker. One answer holds until the other has for RISE_FLIP.
--- A distance no longer than the flat one speaks against a height only from a game seen to count height in it
--- (camState.tall): one that tells the flat distance says nothing of heights.
-local RISE_SLACK = 1.5 -- yards the two distances may differ by
-local RISE_FLIP = 0.5
-local function riseHolds(d2, d3, rise)
-	if not d3 then return true end
-	local through = math.sqrt(d2 * d2 + rise * rise)
-	if through > d2 + RISE_SLACK and math.abs(through - d3) <= 0.5 then camState.tall = true end
-	local ok = math.abs(through - d3) <= RISE_SLACK
-		or not camState.tall and math.abs(d3 - d2) <= RISE_SLACK
-	if camState.riseOk == nil then
-		camState.riseOk = ok
-	elseif ok == camState.riseOk then
-		camState.riseFlip = nil
-	else
-		camState.riseFlip = camState.riseFlip or clock
-		if clock - camState.riseFlip >= RISE_FLIP then camState.riseOk, camState.riseFlip = ok, nil end
-	end
-	return camState.riseOk
-end
-
--- Whether a held pitch's height for the marker (dz) can be, by the game's distance to it where that counts height:
--- one that would put it further off than the game says is a tilt not seen, not a height.
-local function believable(dz, d2, d3)
-	return not (d3 and camState.tall) or math.sqrt(d2 * d2 + dz * dz) <= d3 + math.max(3, d2 * 0.01)
-end
-
--- Whether the marker has now drifted the same way for a few paints: a tilt (the client's own, following the
--- ground, or one the cursor does not tell of), where a marker placed to the pixel jitters to and fro.
+-- Whether the marker has now drifted the same way for a few paints: a tilt, where a marker placed to the pixel
+-- jitters to and fro.
 local DRIFT_LEAST, DRIFT_RUN = 0.0025, 3 -- radians, paints
 local function drifting(dPitch)
 	local way = dPitch > 0 and 1 or dPitch < 0 and -1 or 0
@@ -980,7 +931,7 @@ end
 -- stands that much lower against them, by the flight's reckoning; what it
 -- shows beyond that in the air is taken for the flight's error, and neither
 -- the height learnt nor a held pitch is changed by it.
-local function fromMarker(c, px, py, path, route, ax, ay, d3, zoom, focal, width, height, baseZ, up, dt, along)
+local function fromMarker(c, px, py, path, ax, ay, d3, zoom, focal, width, height, baseZ, up, dt)
 	if not ax then return nil end
 	-- A place near by whose marker shows in the lower half of the screen lies beside the character or
 	-- between it and the camera, and the same spot on the screen is also where a camera lying on the
@@ -1004,7 +955,7 @@ local function fromMarker(c, px, py, path, route, ax, ay, d3, zoom, focal, width
 	if gc ~= c then return nil, "the pin's place in the world is not known" end
 	if camState.gx ~= gx or camState.gy ~= gy then
 		camState.gx, camState.gy, camState.lift, camState.liftVel, camState.pinAt, camState.guess, camState.spikePitch = gx, gy, 0, 0, clock, nil, nil
-		camState.riseOk, camState.riseFlip, camState.endZ, camState.endAskAt = nil, nil, nil, nil
+		camState.pinFeet = nil
 	end
 	local rx, ry = gx - px, gy - py
 	-- A pin that has just moved: the game's marker may show where the last
@@ -1017,22 +968,23 @@ local function fromMarker(c, px, py, path, route, ax, ay, d3, zoom, focal, width
 		if not sx or math.abs(sx - ax) > width * PIN_AGREE then return nil, SETTLING end
 	end
 	local d2 = math.sqrt(rx * rx + ry * ry)
-	local rise, known = pinRise(path, route, c, px, py, gx, gy, baseZ or routeFloor(path, c, px, py, along))
 	-- The marker's height known, one marker gives the tilt outright on every paint, whatever moved the camera:
 	-- nothing is held, and nothing it shows is put down to a height still to be learnt.
-	if known and not riseHolds(d2, d3, rise - up) then rise, known = 0, false end
-	if known then camState.lift, camState.liftVel, camState.guess = 0, 0, nil end
-	camState.riseKnown = known
+	local feet = baseZ or routeFloor(path, c, px, py)
+	local level = pinLevel(d2, d3, feet and feet + up)
+	local rise = level and level + up or path and pinRise(path, gx, gy, baseZ) or 0
+	if level then camState.lift, camState.liftVel, camState.guess = 0, 0, nil end
+	camState.level = level ~= nil
 	local facing = ownFacing()
 	local yaw0 = camState.yaw or facing or 0
-	local moving, unsure = cameraMoving(zoom)
+	local moving = cameraMoving(zoom)
 	local hadLock = camState.locked and not camState.stale and camState.yaw ~= nil
 		and camState.seenAt ~= nil and (clock - camState.seenAt) < 0.25
 	local turning = facing and camState.lastFacing
 		and math.abs((facing - camState.lastFacing + math.pi) % (2 * math.pi) - math.pi) > 0.005 or false
 	local expect = rise + camState.lift - up
 	local sol
-	if not known and not unsure and camState.locked and not camState.stale and not moving and travelling() then
+	if not level and camState.locked and not camState.stale and not moving and travelling() then
 		sol = solveHeld(rx, ry, ax, ay, zoom, focal, width, height, yaw0, expect)
 		if sol and air.since then
 			sol.dz = expect
@@ -1092,7 +1044,7 @@ local function fromMarker(c, px, py, path, route, ax, ay, d3, zoom, focal, width
 		-- there lies near the one height or the other. A guess is held against them twice a second until they do.
 		local adrift = camState.stale
 		local minDelta = math.min(2.5, math.max(1, d2 * 0.012))
-		if not known and d3 and d3 > d2 + minDelta and not air.since
+		if not level and d3 and d3 > d2 + minDelta and not air.since
 			and (math.abs(expect) <= 1 or (camState.guess and clock - (camState.guessAt or -math.huge) >= 0.5)) then
 			camState.guessAt = clock
 			local h = math.sqrt(d3 * d3 - d2 * d2)
@@ -1109,7 +1061,7 @@ local function fromMarker(c, px, py, path, route, ax, ay, d3, zoom, focal, width
 			end
 		end
 		local measured, apart
-		sol, measured, apart = solveWithHeight(rx, ry, not known and d3 or nil, ax, ay, zoom, focal, width, height, yaw0, expect, hadLock, moving)
+		sol, measured, apart = solveWithHeight(rx, ry, not level and d3 or nil, ax, ay, zoom, focal, width, height, yaw0, expect, hadLock, moving)
 		if not sol then return nil, "the camera can't be worked out from the marker" end
 		-- A pin whose side is only a guess reads no view flatter than pinned.flat: where the guess is out,
 		-- the marker reads a view turned up at the sky. A pin whose height is known is gone by whatever it
@@ -1121,7 +1073,7 @@ local function fromMarker(c, px, py, path, route, ax, ay, d3, zoom, focal, width
 			-- and rejects single-frame outlier blips, while snapping immediately on drags or real turns.
 			local dPitch = sol.pitch - camState.pitch
 			local adp = math.abs(dPitch)
-			if drifting(dPitch) then
+			if level and drifting(dPitch) then
 				camState.spikePitch = nil
 			elseif adp <= 0.016 then
 				camState.spikePitch = nil
@@ -1182,6 +1134,29 @@ local function fromMarker(c, px, py, path, route, ax, ay, d3, zoom, focal, width
 	camState.ax, camState.ay, camState.seenAt, camState.markZ = ax, ay, clock, sol.dz
 	if not moving and sol.pitch >= UP_VIEW then camState.usual = sol.pitch end
 	return sol.yaw, sol.pitch, sol.dz, d2, sol.miss
+end
+
+-- The same from the pin the trail steers (Steer.lua): what fromMarker gives, and whether the camera was carried on
+-- from the last reading. Level with the feet, that pin says nothing of the ground the route leads to (dz).
+function Render.Steered(c, px, py, ax, ay, d3, zoom, focal, width, height, feet, up, dt)
+	local looking = IsMouselooking and IsMouselooking() and true or false
+	local yaw, pitch, miss, read, d2 = Trail.Steer.Read(camState, c, px, py, ax, ay, d3, zoom, focal, width, height, feet, ownFacing(), looking, clock, dt)
+	if not yaw then return nil, pitch end
+	camState.gx, camState.gy, camState.lift, camState.liftVel, camState.guess, camState.spikePitch = nil, nil, 0, 0, nil, nil
+	camState.pitch, camState.pitchAt, camState.locked, camState.stale = pitch, clock, true, false
+	camState.adrift, camState.lost, camState.lostAt, camState.reckoned, camState.exact = false, false, nil, false, read
+	camState.steady, camState.anchor, camState.strayed, camState.d2, camState.d3 = pitch, "the steered pin", 0, d2, d3
+	if read then camState.ax, camState.ay, camState.seenAt, camState.markZ = ax, ay, clock, 0 end
+	if not cameraMoving(zoom) and pitch >= UP_VIEW then camState.usual = pitch end
+	return yaw, pitch, -up, d2, miss or 0, not read
+end
+
+-- The camera from Polestar's pin, whichever way it is had: steered, or left where it leads.
+local function fromPin(c, px, py, path, ax, ay, d3, zoom, focal, width, height, baseZ, up, dt)
+	if path and Trail.Steer and Trail.Steer.Active() then
+		return Render.Steered(c, px, py, ax, ay, d3, zoom, focal, width, height, baseZ and baseZ + up, up, dt)
+	end
+	return fromMarker(c, px, py, path, ax, ay, d3, zoom, focal, width, height, baseZ, up, dt)
 end
 
 -- With the marker off screen nothing measures the tilt: the trail is drawn at
@@ -2809,11 +2784,13 @@ local function drawCamera(width, height, ax, ay, d3, used, markerWhy)
 	Trail.boomFloor = nil
 	-- Whether the walking maps may be read this paint (the sight test's gate, and the one a marker's place is looked up by).
 	camState.reads = Terrain and heights.path and baseZ and readsAllowed(path, dist, along) or false
-	local yaw, pitch, dz, d2, miss = fromMarker(c, px, py, path, paths[1], ax, ay, d3, zoom, focal, width, height, baseZ, up, dt, along)
+	-- The trail's own pin is steered to where the camera sees it (Steer.lua); any other stays where it leads, and
+	-- is read there when it is in view.
+	local yaw, pitch, dz, d2, miss, carried = fromPin(c, px, py, path, ax, ay, d3, zoom, focal, width, height, baseZ, up, dt)
 	local fromWhy = pitch
 	local measured = yaw ~= nil
 	local mouseDy, dragged, blind = takeMouse()
-	learnTilt(mouseDy, dragged, blind, measured and pitch or nil)
+	learnTilt(mouseDy, dragged, blind, measured and not carried and pitch or nil)
 	if measured then
 		camState.source = "marker"
 		-- The marker measures how far the camera is turned from the character.
@@ -3059,7 +3036,7 @@ function Render.Probe()
 		tracking = not seen and "nothing" or pinned.own and "Polestar's map pin"
 			or pinned.pin and "a map pin Polestar did not set (not read)" or "something Polestar did not place (not read)",
 		mouseTilt = tiltPerUnit(), mouseFrom = mouse.tilt and "marker" or mouse.turn and "turning" or nil,
-		heightKnown = camState.riseKnown and true or false,
+		pinLevel = camState.level and true or false,
 		anchor = camState.anchor, strayed = camState.strayed, smartPivot = Trail.pivotInPlace,
 		air = air.since and (air.jump and "jumping" or "falling") or nil, airHeight = flight(), jumpKeys = air.keys,
 		cursor = type(GetCursorDelta) == "function", cursorTravel = mouse.travel, cursorTurned = mouse.turned,
@@ -3071,6 +3048,7 @@ function Render.Probe()
 		noWay = heights.noWay or false, clear = heights.clear,
 		fadingOut = #fades, fadeIn = inAt and eased((clock - inAt) / FADE) or nil,
 		-- A setting the client keeps of the view's tilt, if it has one and keeps it current.
+		steer = Trail.Steer and Trail.Steer.State() or nil,
 		markerBearing = bearing, savedPitch = cvar("cameraSavedPitch"),
 		pinRule = pinLaw.off and "given up" or pinLaw.good and "agreed" or "untried", pinInset = pinLaw.inset,
 		-- What the pinned marker reads this paint by its place's bearing from the character and from the camera
@@ -3394,6 +3372,7 @@ function Render.Stop()
 	Render.Rebuild()
 	Render.ResetGround()
 	if NS.Terrain then NS.Terrain.Reset() end
+	if Trail.Steer then Trail.Steer.Reset() end
 	groundPath, groundOf, bakedOf, bakedPath = nil, nil, nil, nil
 end
 
@@ -3412,9 +3391,13 @@ function Render.ProbeLine()
 	-- How the game pins a marker whose place is not far off is not recorded: the two readings settle it.
 	local pins = (p.pinReads or p.pinReadsBack) and (", the pinned marker reads %s by its bearing from the character and %s from the camera%s"):format(
 		p.pinReads and n(p.pinReads) or "nothing", p.pinReadsBack and n(p.pinReadsBack) or "nothing", p.pinNear and " (too near to go by)" or "") or ""
-	return ("trail probe: mode %s (the trail's waypoint %s), trail %s; tilt %s, pitch %s, yaw %s, facing %s, from %s; tracking %s, marker %s, %s%s, bearing %s, lift %s, height %s (%s), flat %s, the game's distance %s; mouse tilt %s; pitch fixed by %s; feet %s (jump key %s); smart pivot %s; saved pitch %s; pinning rule %s%s; zoom %s, fov %s, scale %s%s, heights %s%s; %s"):format(
+	local s = p.steer
+	local steer = s and s.active and ("pin steered: %d moves, %d readings, %d refused, lost %d times, unseen for %s s, %s"):format(
+		s.hops, s.reads, s.refused, s.lost, n(s.blind),
+		s.frozen == nil and "pins not seen to be left behind or not" or s.frozen and "pins left at their height" or "pins kept level") or "pin not steered"
+	return ("trail probe: mode %s (the trail's waypoint %s), trail %s; tilt %s, pitch %s, yaw %s, facing %s, from %s; tracking %s, marker %s, %s%s, bearing %s, lift %s, height %s (%s), flat %s, the game's distance %s; %s; mouse tilt %s; pitch fixed by %s; feet %s (jump key %s); smart pivot %s; saved pitch %s; pinning rule %s%s; zoom %s, fov %s, scale %s%s, heights %s%s; %s"):format(
 		tostring(p.mode), NS.Settings().waypoint and "on" or "off", tostring(p.trail), tostring(p.tilt), n(p.pitch), n(p.yaw), n(p.facing), tostring(p.source), tostring(p.tracking), n(p.markerX), n(p.markerY),
-		p.offScreen and " (off screen)" or "", n(p.markerBearing), n(p.lift), n(p.height), p.heightKnown and "from the route" or "worked out", n(p.flat), n(p.navDistance), rate, anchor, feet,
+		p.offScreen and " (off screen)" or "", n(p.markerBearing), n(p.lift), n(p.height), p.steer and p.steer.active and "steered" or p.pinLevel and "level" or "worked out", n(p.flat), n(p.navDistance), steer, rate, anchor, feet,
 		p.jumpKeys and "readable" or "not readable", p.smartPivot and "on" or "off", tostring(p.savedPitch),
 		tostring(p.pinRule), pins, n(p.zoom), n(p.fov), n(p.scaleUsed), p.scale and (" (%s by the pin's marker)"):format(n(p.scale)) or "",
 		tostring(p.heightSource), route, p.why and "not drawn: " .. tostring(p.why) or "drawn")

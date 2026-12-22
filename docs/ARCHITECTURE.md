@@ -5897,6 +5897,20 @@ permission; `addon/Polestar_Nav/CREDITS.md`).
   has been moved, with a button that turns the switch on; no window opens.
   (The row's section shows on that one switch alone, as the settings
   coverage asks of a section that shows in a mode.)
+  Steering (`Polestar_GroundTrail/Steer.lua`, on `Trail.Steer`): while the pin is one
+  Polestar set for the trail alone (`Bridges.CanSteer`: not the player's own
+  Blizzard waypoint setting, not the game's marker, not Waypoint UI's), it is
+  not left at the route's next stop but put where the camera sees it
+  (`Bridges.SteerPin`), about 0.62 of the way up the view, and moved on before
+  it leaves the middle, at most every 0.25 s. The camera is then measured on
+  nearly every paint, `fromMarker` and what follows below are not used, and a
+  camera lost for over 0.3 s is looked for round about. Measured on wowf 1.60.1
+  (71542): the game shows a map pin level with the character's feet, not on
+  the ground at its place (seven pins 15 to 200 yd ahead on a slope: 0.08 px
+  rms taken as level, 17 px taken as on the ground). A sudden swing is not
+  believed until it has lasted 0.25 s: the marker can show a moved pin's last
+  place for a frame or two. `Render.Probe().steer` tells how it goes.
+
   Camera pose: the client exposes no camera pitch or yaw. The only
   world-to-screen reference is the navigation marker (`C_Navigation.GetFrame`
   and `GetDistance`, for whatever the game super-tracks), and the trail reads
@@ -5937,15 +5951,12 @@ permission; `addon/Polestar_Nav/CREDITS.md`).
   lying on the ground and turned another way would show a place ahead of it,
   and a solve free to turn the view wanders from the one reading to the
   other as the place is walked past, calling a view turned up exact.
-  The marker's height above the feet is known when the pin ends the accepted
-  baked leg (the strip's last sample) or a route whose points carry their
-  heights (`pinRise`; the 3D walking maps'), a split walk's stop included
-  (Walk.lua gives it the path's height; an end without one is looked up,
-  `Terrain.PlaceGround`), as long as the game's distance to the marker agrees
-  within 1.5 yd or is the flat one from a game not seen to count height
-  (`riseHolds`): the pitch is then solved on every paint and never held. The
-  cursor's travel says a drag is still only where it has been seen to go with
-  the character's turning (`mouse.cursorLive`). Otherwise the marker is taken as level,
+  A pin that is not steered is read as level with the feet too, or at the
+  height they had when it was set, whichever the game's distance bears out
+  (`pinLevel`, `Trail.PinHeight`): the pitch is then solved on every paint
+  and never held. Where the distance bears out neither, or the feet's height
+  is not known, the marker's height above the feet is the
+  strip's last sample when the pin ends the accepted baked leg, else level,
   plus a learnt `lift`: while the player moves (or falls) with no mouse
   button, mouselook or zoom change the pitch is held and the marker's
   vertical drift corrects the lift; standing still or with camera input the

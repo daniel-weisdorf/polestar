@@ -333,6 +333,7 @@ end
 -- own Blizzard waypoint setting). selfQuest: the quest the game tracked before that pin took its tracking (false:
 -- none), put back when the pin goes (restoreTracking).
 local selfPin, selfQuest = false, nil
+local steering = false   -- the ground trail moves its pin about (Bridges.SteerPin)
 local pinWritten = false -- PolestarCharDB.trailPin holds this session's pin (sync, below)
 
 -- The game draws no marker for a tracked pin while its showInGameNavigation is off, and WoW Forever's settings
@@ -375,6 +376,34 @@ local function restoreTracking()
 	end
 end
 
+-- Whether the ground trail may move the pin about (Polestar_GroundTrail/Steer.lua): one set for the trail alone,
+-- still in the game. Not one that shows the player the way (their own setting, the game's marker, Waypoint UI's).
+function Bridges.CanSteer()
+	return blizzardSet and selfPin and not markerOn and not wuiSet and ourPin() or false
+end
+
+-- Moves that pin to a place on a map (0-1). True when the game took it.
+function Bridges.SteerPin(map, x, y)
+	if not Bridges.CanSteer() then return false end
+	if C_Map.CanSetUserWaypointOnMap and not C_Map.CanSetUserWaypointOnMap(map) then return false end
+	local point = makePoint(map, x, y)
+	if not point then return false end
+	-- (Its place first: the game tells of the move while it is being made, and it is ours.)
+	local at = blizzardAt
+	local m, a, b = at[1], at[2], at[3]
+	at[1], at[2], at[3] = map, x, y
+	if not pcall(C_Map.SetUserWaypoint, point) then
+		at[1], at[2], at[3] = m, a, b
+		return false
+	end
+	steering = true
+	trackOurPin(true)
+	-- What a crash would leave behind is looked for where it is now (sync, below).
+	local rec = pinWritten and ns.CharState().trailPin
+	if rec then rec[1], rec[2], rec[3] = map, x, y end
+	return true
+end
+
 -- A pin in the game that Polestar did not set: the player's own, or another addon's.
 local function foreignPin()
 	if not (C_Map and C_Map.GetUserWaypoint) or Bridges.UserWaypoint() == nil then return false end
@@ -407,6 +436,12 @@ local function syncBlizzard(target, W, on, stop, map, x, y, q, refresh, atStop)
 		end
 		if pm and (not C_Map.CanSetUserWaypointOnMap or C_Map.CanSetUserWaypointOnMap(pm)) then
 			local at = blizzardSet and blizzardAt
+			-- The trail has its pin in hand (SteerPin): where the route leads is no place for it.
+			if at and Bridges.CanSteer() and steering and ourPin() then
+				if not blizzardTracked then trackOurPin(true) end
+				return
+			end
+			steering = false
 			if at and at[1] == pm and at[2] == px / 100 and at[3] == py / 100 then
 				-- A refresh must not take back a pin someone else set over ours.
 				if ourPin() then
@@ -426,7 +461,7 @@ local function syncBlizzard(target, W, on, stop, map, x, y, q, refresh, atStop)
 		end
 	end
 	if blizzardSet and not Nav.HandedOff() then
-		blizzardSet = false
+		blizzardSet, steering = false, false
 		-- Only our own pin goes, never one another addon or the player set over
 		-- it. Stepping aside for Shortest Path Forever (Nav.HandedOff) it stays:
 		-- its guide puts that pin back when its journey ends, so we remember it,

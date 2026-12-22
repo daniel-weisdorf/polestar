@@ -113,7 +113,8 @@ local marker={IsShown=function() return W.marker end, GetEffectiveScale=function
 C_Navigation={GetFrame=function() if W.noFrame then return nil end return marker end,
  GetDistance=function()
   local at=W.markerAt
-  return W.distance or math.sqrt(((at and at[1] or 200)-W.px)^2+((at and at[2] or 0)-W.py)^2)
+  -- To where the marker stands, its height counted, as wowf 1.60.1 tells it.
+  return W.distance or math.sqrt(((at and at[1] or 200)-W.px)^2+((at and at[2] or 0)-W.py)^2+(W.markerZ or 0)^2)
  end,
  WasClampedToScreen=function() if W.engineClamp then return offScreen() end return W.clamped end,
  HasValidScreenPosition=function() return W.validScreen~=false end}

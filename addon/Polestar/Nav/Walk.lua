@@ -4330,15 +4330,6 @@ local function pt(list, c, wx, wy, wz, drop)
 	end
 end
 
--- The path's height where a split walk stops: `at`, the segment and the share of it (Walk.Stops), or nil.
-local function stopZ(at)
-	if type(at) ~= "number" then return nil end
-	local i = floor(at)
-	local a, b = ptsZ[i], ptsZ[i + 1]
-	if type(a) ~= "number" or type(b) ~= "number" then return type(a) == "number" and a or nil end
-	return a + (b - a) * (at - i)
-end
-
 -- The engine's path points a..b into `pts` when the path is for the goal (c, wx, wy).
 local function walkPoints(pts, c, wx, wy, a, b)
 	if not isGoal(c, wx, wy) then return false end
@@ -4439,9 +4430,7 @@ local function build(ground)
 					end
 				end
 				if leg.seg then
-					-- With its height, as the path's own points have: the ground trail reads the view's tilt from a
-					-- marker standing there.
-					pt(pts, to.c, to.wx, to.wy, hasWalk and (to.z or stopZ(leg.stop)) or nil)
+					pt(pts, to.c, to.wx, to.wy)
 					prevSeg = leg.seg
 				end
 			elseif leg.kind == "walk" then

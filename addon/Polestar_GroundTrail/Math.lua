@@ -88,6 +88,20 @@ function Trail.BuildPaths(geometry, wholeRoute)
 	return out
 end
 
+-- A map pin's height above the feet (both heights in the world, nil where not known). Level with them; but where
+-- they have climbed since it was set (from `set`), the game may have left it at the height they had then. Its own
+-- distance (d3; d2 the flat one) says which, once that is enough to show (Trail.pinLeft). Second result: whether
+-- they have climbed.
+local CLIMB = 0.7  -- yards
+local TELLS = 0.1  -- yards the two distances have to lie apart by to say which
+function Trail.PinHeight(feet, set, d2, d3)
+	local fell = feet and set and set - feet or 0
+	if abs(fell) < CLIMB then return Trail.pinLeft and fell or 0, false end
+	local longer = sqrt(d2 * d2 + fell * fell) - d2
+	if d3 and longer > TELLS then Trail.pinLeft = d3 - d2 > longer / 2 end
+	return Trail.pinLeft and fell or 0, true
+end
+
 -- Read-only adapter for Walk.WorldTrail's accepted, untrimmed snapshot.
 -- Strip spacing is in original 2D yards, not smoothed or 3D path distance.
 -- The producer sampled before XY quantization: this is approximate alignment.
