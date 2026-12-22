@@ -21,8 +21,9 @@ const files = [
 // the ground 25 yards ahead is drawn from where it is: the mean, and the worst.
 //   rise: how much higher the ground at the pin is; told: what the route says that is (unset: the truth);
 //   cursor: what a drag reports ("live": its travel, "zero": 0 all through); drag: a drag tilts the view
-//   (false: the client does by itself).
-function sway({ rise, told = rise, cursor = 'live', drag = true, noHeights = false }) {
+//   (false: the client does by itself); flat: the game's distance leaves height out; high: the marker first stands
+//   where the route says, for the game to be seen counting height in its distance.
+function sway({ rise, told = rise, cursor = 'live', drag = true, noHeights = false, flat = false, high = false }) {
 	const [out] = runAddon({
 		stubs: ['stub_world_trail.lua'],
 		addons: [{ name: 'Polestar', files }],
@@ -34,7 +35,7 @@ local function H(x) return hill(x, ${rise}) end
 local pts = {}
 for x = 0, 150, 3 do pts[#pts + 1] = { 0, x, 0, ${noHeights ? 'nil' : `hill(x, ${told})`} } end
 W.route = { legs = { { kind = "walk", current = true, pts = pts } } }
-C_Navigation.GetDistance = function() return math.sqrt((150 - W.px) ^ 2 + W.py ^ 2 + W.markerZ ^ 2) end
+C_Navigation.GetDistance = function() return math.sqrt((150 - W.px) ^ 2 + W.py ^ 2 + ${flat ? 0 : 'W.markerZ ^ 2'}) end
 W.markerAt, W.pin, W.marker = { 150, 0 }, { uiMapID = 1, position = { x = 0.5, y = 0.875 } }, true
 W.engineClamp = "wowf"
 Polestar.Nav.walk = { Floor = function(_, x) return H(x) end }
@@ -43,7 +44,9 @@ Polestar.Set("nav.worldTrail", true)
 local R, T = Polestar.WorldTrail.Render, Polestar.WorldTrail.Trail
 W.px, W.py, W.yaw, W.facing, W.pitch, W.zoom = 2, 0, 0, 0, 0.25, 15
 W.markerZ, W.cursor = H(150) - H(2), { 0, 0 }
+${high ? `W.markerZ = ${told}` : ''}
 stub.advance(2.1); stub.advance(0.05)
+W.markerZ = H(150) - H(2); stub.advance(1)
 W.speed, W.looking = 7, ${drag}
 local dt, sum, n, worst, scratch = 1 / 60, 0, 0, 0, {}
 local w, h = UIParent:GetWidth(), UIParent:GetHeight()
@@ -90,8 +93,15 @@ test('a route with no heights on level ground: a drag told of as 0 is not taken 
 	assert.ok(worst < 0.5, `${worst.toFixed(2)} yd off the ground`);
 });
 
+test('a game whose distance leaves height out: the route\'s height is still gone by', () => {
+	for (const rise of [15, -15, -40]) {
+		const { worst } = sway({ rise, cursor: 'zero', flat: true });
+		assert.ok(worst < 0.5, `rise ${rise}: ${worst.toFixed(2)} yd off the ground`);
+	}
+});
+
 test('a route\'s height the game\'s own distance speaks against is left', () => {
-	// Told 60 yards up, with the pin's marker standing level.
-	const told = sway({ rise: 0, told: 60 }), untold = sway({ rise: 0, noHeights: true });
+	// Told 30 yards up, with the pin's marker standing level.
+	const told = sway({ rise: 0, told: 30, high: true }), untold = sway({ rise: 0, noHeights: true });
 	assert.ok(Math.abs(told.mean - untold.mean) < 0.1, `mean ${told.mean.toFixed(2)} yd, ${untold.mean.toFixed(2)} yd with none told`);
 });

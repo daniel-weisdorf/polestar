@@ -5939,9 +5939,13 @@ permission; `addon/Polestar_Nav/CREDITS.md`).
   other as the place is walked past, calling a view turned up exact.
   The marker's height above the feet is known when the pin ends the accepted
   baked leg (the strip's last sample) or a route whose points carry their
-  heights (`pinRise`; the 3D walking maps'), as long as the game's distance
-  to the marker agrees within 1.5 yd (`riseHolds`): the pitch is then solved
-  on every paint and never held. Otherwise the marker is taken as level,
+  heights (`pinRise`; the 3D walking maps'), a split walk's stop included
+  (Walk.lua gives it the path's height; an end without one is looked up,
+  `Terrain.PlaceGround`), as long as the game's distance to the marker agrees
+  within 1.5 yd or is the flat one from a game not seen to count height
+  (`riseHolds`): the pitch is then solved on every paint and never held. The
+  cursor's travel says a drag is still only where it has been seen to go with
+  the character's turning (`mouse.cursorLive`). Otherwise the marker is taken as level,
   plus a learnt `lift`: while the player moves (or falls) with no mouse
   button, mouselook or zoom change the pitch is held and the marker's
   vertical drift corrects the lift; standing still or with camera input the

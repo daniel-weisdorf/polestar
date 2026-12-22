@@ -332,11 +332,15 @@ test('mouse-wheel zoom keeps pitch locked unless ActionCam dynamic pitch is enab
 	W.pin = { uiMapID = 1, position = { x = 0.5, y = 1 } }
 	W.px, W.py, W.yaw, W.facing, W.pitch, W.zoom, W.speed = 20, 0, 0, 0, 0.36, 15, 7
 	W.looking = true; W.right = true
-	-- The cursor is seen to move under mouselook first: a 0 is only taken for "held still" from a client that
-	-- reports the travel at all.
-	W.cursor = { 2, 0 }
+	-- A turn with the mouse first: a 0 is only taken for "held still" from a client whose cursor travel has been
+	-- seen to go with the turning.
+	for _, way in ipairs({ 1, 1, 1, -1, -1, -1 }) do
+		W.cursor = { 10 * way, 0 }
+		W.facing = W.facing - 0.03 * way; W.yaw = W.facing
+		frame(0.05)
+	end
+	W.cursor = { 0, 0 }; W.facing, W.yaw = 0, 0
 	frame(0.05)
-	W.cursor = { 0, 0 }
 	for i = 1, 10 do
 		W.px = W.px + 0.35
 		-- Simulate +/-2 px marker vertical wobble while running straight with RMB held (dy == 0)
