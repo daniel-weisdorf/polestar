@@ -18,3 +18,5 @@ section: players
   to go sideways to the nearest point of the route first.
 - The ground trail stays on the ground when a hill, a wall or a tree behind you
   pushes the camera in close.
+- The ground trail no longer rises into the air, creeps or jumps while you run
+  up and down steep hills.

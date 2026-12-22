@@ -167,6 +167,10 @@ local BOOM_LOOK = 0.03        -- radians the tilt seems to have changed by befor
 local BOOM_EASE = 0.06         -- seconds a new distance is gone over to in
 local BOOM_STALE = 3           -- seconds after which it is measured again whatever the view does
 local BOOM_AGAIN = 0.4         -- seconds between two measures of a camera held in
+-- The game's distance to the pin is a paint old and the player's place given to a tenth of a yard: on the run the two
+-- distances are out by up to a quarter of a yard, and at Trail.PinHeight's own measure a climb was taken for a pin left
+-- behind. Up a hill the tilt was then wrong by half a view and the camera's distance with it.
+local LEFT = 0.6               -- yards
 local swungIn = false          -- whether it was just found to be another: the tilt read is another too, at once
 local function tiltsApart(d, x, y, ax, ay, focal, width, height, pivot)
 	local y1, p1, m1 = Trail.SolveCamera(last.x, last.y, last.ax, last.ay, d, focal, width, height, last.yaw, last.pitch, false, last.dz, pivot)
@@ -322,7 +326,7 @@ end
 -- maps' heights, nil where they are not known.
 function Steer.Read(state, c, px, py, ax, ay, d3, zoom, focal, width, height, feet, facing, looking, now, dt)
 	if not (c and px and zoom and dt) then return nil, "no place" end
-	if not yaw then yaw, pitch = state.yaw or facing, state.pitch end
+	if not yaw then yaw, pitch, Trail.pinLeft = state.yaw or facing, state.pitch, nil end
 	if not yaw then return nil, "no facing" end
 	local pivot = Trail.PivotHeight()
 	local asked = zoom
@@ -394,13 +398,13 @@ function Steer.Read(state, c, px, py, ax, ay, d3, zoom, focal, width, height, fe
 			md2 = sqrt(mx * mx + my * my)
 			dz = Trail.PinHeight(feet, was.feet, md2, nil) -- (the game's distance may be the new place's by now)
 		else
-			dz, climbed = Trail.PinHeight(feet, pin.feet, d2, now - pin.at > MOVING and d3 or nil)
+			dz, climbed = Trail.PinHeight(feet, pin.feet, d2, now - pin.at > MOVING and d3 or nil, LEFT)
 		end
 		-- (The camera lost: a pin in view lies about the way it looks, and the solve starts from there.)
 		local seek = blind > COAST
 		local y, p, m = Trail.SolveCamera(mx, my, ax, ay, zoom, focal, width, height,
 			seek and math.atan2(my, mx) or yaw, seek and 0.35 or pitch, false, dz, pivot)
-		if y and m <= 2 and p > -0.35 and not (seek and ay < height * 0.3) then
+		if y and m <= 2 and p > -1.1 and not (seek and ay < height * 0.3) then
 			last.x, last.y, last.dz, last.ax, last.ay, last.at = mx, my, dz, ax, ay, boom.paint
 			last.yaw, last.pitch = y, p
 			local dragged = not looking and IsMouseButtonDown and IsMouseButtonDown("LeftButton")

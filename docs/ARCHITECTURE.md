@@ -5942,6 +5942,11 @@ permission; `addon/Polestar_Nav/CREDITS.md`).
   give the same tilt at one distance only. It is measured at each move of the
   pin, which is moved for it when the tilt read changes (`BOOM_LOOK`), while the
   camera is held in, and every 3 s (`Steer.State().boom`).
+  With the view turned up the camera rests on the ground behind the character
+  (`rib.boomFloor`, from the walking maps, before the tilt is read): up a hill
+  that ground falls away and the camera hangs under the feet. The pin is level
+  with the feet up and down a hill as well (0.05 px over a climb of 4 yd); the
+  game's distance, a paint old, says otherwise only by over 0.6 yd (`LEFT`).
   A sudden swing is not believed until it has lasted 0.25 s. `Render.Probe().steer` tells how it goes,
   and why the pin is not steered (`CanSteer`'s second result).
 

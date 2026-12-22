@@ -2085,6 +2085,25 @@ test("beside the route's line the trail runs straight from the player to the rou
  `, 'stub.cvars.cameraSavedPitch="20"')>0);
 });
 
+// Reported from play, up a steep hill with the view turned up: the ground behind falls away, and the camera hangs under the
+// feet. It was taken to rest on ground level with them.
+test("a view turned up rests on the ground there is behind the character, up a hill, down one and on the level", () => {
+ for (const slope of [.5, 0, -.2]) assert.ok(runtime(groundKit + `
+ local function hill(x) return 60+(x-10)*(${slope}) end
+ W.engine(function(c,x,y,out) out[1],out[-1]=hill(middle(x)),0; return 1 end)
+ Polestar.Nav.walk={Floor=function(c,x,y) return hill(middle(x)) end}
+ W.marker=false; W.pitch=math.rad(-14)
+ enable(); frame(2.1); for i=1,20 do frame(.05) end
+ local s=R.CameraState()
+ near(s.pitch,math.rad(-14),"the tilt the client saved",1e-6)
+ local free=T.PIVOT-15*math.sin(math.rad(14))
+ if ${slope}>0 then near(s.cam.z,free,"nothing holds it up: ",.3); ok(s.cam.z< -1,"under the feet: "..s.cam.z)
+ elseif ${slope}==0 then near(s.cam.z,T.CAMERA_FLOOR,"on the level ground",.05)
+ else ok(s.cam.z>T.CAMERA_FLOOR+.5,"on the ground that rises behind: "..s.cam.z) end
+ near(W.writes,0)
+ `, 'stub.cvars.cameraSavedPitch="-14"')>0);
+});
+
 test("ground as steep as is walked keeps its heights", () => {
  assert.ok(runtime(groundKit + `
  -- 42 degrees: 3.8 yd a cell, which the maps' rounding makes 4 and now and then 2 or 6.

@@ -91,14 +91,14 @@ end
 -- A map pin's height above the feet (both heights in the world, nil where not known). Level with them; but where
 -- they have climbed since it was set (from `set`), the game may have left it at the height they had then. Its own
 -- distance (d3; d2 the flat one) says which, once that is enough to show (Trail.pinLeft). Second result: whether
--- they have climbed.
+-- they have climbed. `tells`: how far apart, where not TELLS.
 local CLIMB = 0.7  -- yards
 local TELLS = 0.1  -- yards the two distances have to lie apart by to say which
-function Trail.PinHeight(feet, set, d2, d3)
+function Trail.PinHeight(feet, set, d2, d3, tells)
 	local fell = feet and set and set - feet or 0
 	if abs(fell) < CLIMB then return Trail.pinLeft and fell or 0, false end
 	local longer = sqrt(d2 * d2 + fell * fell) - d2
-	if d3 and longer > TELLS then Trail.pinLeft = d3 - d2 > longer / 2 end
+	if d3 and longer > (tells or TELLS) then Trail.pinLeft = d3 - d2 > longer / 2 end
 	return Trail.pinLeft and fell or 0, true
 end
 
@@ -273,7 +273,7 @@ Trail.PIVOT = 1.8 -- yards above the feet the camera turns about (default human/
 Trail.CAMERA_FLOOR = 0.3 -- yards above the feet the camera stays when the view is turned up
 Trail.pivotInPlace = false -- the game's Smart Pivot setting, as the painter last read it
 Trail.shoulderOffset = 0 -- ActionCam test_cameraOverShoulder horizontal offset (0 when off)
-Trail.boomFloor = nil -- optional ground height behind the player relative to feet (nil: level)
+Trail.boomFloor = nil -- the ground the boom of a view turned up ends on, relative to the feet (nil: level with them)
 
 -- Playable race camera pivot heights (yards above feet), verified against Forever's model tables.
 local RACE_PIVOT = {
@@ -369,7 +369,7 @@ function Trail.Camera(yaw, pitch, zoom, focal, width, height, pivot, out)
 	-- With Smart Pivot the camera rests where its boom met the ground and turns
 	-- up there; without, it is drawn in along the boom, still looking over the character.
 	local floorZ = Trail.CAMERA_FLOOR
-	if Trail.boomFloor and Trail.boomFloor > 0 then
+	if Trail.boomFloor then
 		local bf = Trail.boomFloor + Trail.CAMERA_FLOOR
 		if bf < pivot - 0.15 then floorZ = bf end
 	end

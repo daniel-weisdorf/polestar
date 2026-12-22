@@ -2071,6 +2071,31 @@ function rib.lineZ(wx, wy)
 	return l[i] + (l[i + 1] - l[i]) * (u - i)
 end
 
+-- Where the boom of a view turned up (the last paint's) meets the ground behind the character, relative to the feet;
+-- far under them where it meets none: up a hill the ground behind falls away and the camera hangs lower than the
+-- feet. Taken to rest on level ground there, it read a tilt that changed with every pin and as each came nearer,
+-- and the trail climbed into the air. nil (level ground) where the maps tell nothing.
+function rib.boomFloor(px, py, feet, zoom)
+	local yaw, pitch = camState.yaw, camState.pitch
+	if not (feet and yaw and pitch and pitch < 0.08 and zoom > 1 and Terrain and Terrain.HeightBilinear) then return nil end
+	local long, pivot = camState.boom or zoom, Trail.PivotHeight()
+	local cy, sy, cp, sp = math.cos(yaw), math.sin(yaw), math.cos(pitch), math.sin(pitch)
+	local z, over, seen = feet, pivot, false
+	for i = 1, math.ceil(long) do
+		local b = math.min(long, i)
+		local g = Terrain.HeightBilinear(px - b * cp * cy, py - b * cp * sy, z, nil, true)
+		if g and math.abs(g - z) <= 3 then z, seen = g, true end
+		local gap = pivot + b * sp - (z - feet) - Trail.CAMERA_FLOOR
+		if gap <= 0 then
+			-- (Between this step and the last.)
+			local u = over - gap > 1e-6 and over / (over - gap) or 1
+			return seen and pivot + (b - (1 - u)) * sp - Trail.CAMERA_FLOOR or nil
+		end
+		over = gap
+	end
+	return seen and -1000 or nil
+end
+
 function rib.setupMerge(path, rawSmooth, liveProg, along, dist, c, px, py, offX, offY, baseZ, dt)
 	local m = rib.merge
 	m.along, m.offX, m.offY, m.par = along, offX, offY, false
@@ -2928,7 +2953,8 @@ local function drawCamera(width, height, ax, ay, d3, used, markerWhy)
 	Trail.pivotInPlace = smartPivot == "1" or smartPivot == 1 or smartPivot == true
 	local shoulder = tonumber(cvar("test_cameraOverShoulder"))
 	Trail.shoulderOffset = (shoulder and shoulder == shoulder and math.abs(shoulder) <= 10) and shoulder or 0
-	Trail.boomFloor = nil
+	-- (Before the tilt is read, and the same for what is drawn from it.)
+	Trail.boomFloor = rib.boomFloor(px, py, baseZ and baseZ - up, zoom)
 	-- Whether the walking maps may be read this paint (the sight test's gate, and the one a marker's place is looked up by).
 	camState.reads = Terrain and heights.path and baseZ and readsAllowed(path, dist, along) or false
 	-- The trail's own pin is steered to where the camera sees it (Steer.lua); any other stays where it leads, and
@@ -2998,14 +3024,6 @@ local function drawCamera(width, height, ax, ay, d3, used, markerWhy)
 	if camState.adrift and pitch > camState.flatView then pitch = pitch + (camState.flatView - pitch) * loose end
 	-- (Something behind the character may keep the camera nearer than it was asked to be: Steer.lua measures it.)
 	zoom = camState.boom or zoom
-	-- Check cached ground height behind the character so the virtual camera boom lifts over slopes behind us.
-	if pitch < 0.08 and zoom > 1 and baseZ and Terrain and Terrain.CrossHeight then
-		local back = zoom * math.cos(pitch)
-		local bz = Terrain.CrossHeight(px - back * math.cos(yaw), py - back * math.sin(yaw), baseZ - up, 3.0)
-		Trail.boomFloor = (bz and bz > baseZ - up) and (bz - (baseZ - up)) or nil
-	else
-		Trail.boomFloor = nil
-	end
 	-- One camera table, filled again each paint (until then it is the last paint's: fromMarker reads it).
 	local cam = Trail.Camera(yaw, pitch, zoom, focal, width, height, Trail.PivotHeight(), camState.cam)
 	camState.cam = cam

@@ -181,6 +181,33 @@ emit({ worst = math.deg(worst), moved = moved })`);
 	assert.ok(out.worst < 0.5, `off by ${out.worst} degrees`);
 });
 
+// Reported from play (Stonetalon, a climb of 36 degrees): the trail rises into the air on the way up. The game's distance
+// is a paint old and the place given in tenths: held against each other they told of a pin left behind down the hill.
+test('up a hill the pin is level with the feet still, by a distance a paint old', () => {
+	const out = run(`begin()
+local S = Trail.Steer; S.Reset(); Trail.pinLeft = nil
+local st, w, h = { pitch = .4, yaw = 0 }, 1600, 900
+local f, cam = Trail.Focal(90, h), {}
+local x, lx, worst, left = 0, 0, 0, 0
+for i = 1, 600 do
+ lx, x = x, x + 5.7 / 60
+ local p = S.State(); local mx, my, d
+ if p.x then mx, my = Trail.Project(Trail.Camera(0, .4, 25, f, w, h, Trail.PivotHeight(), cam), p.x - lx, p.y, 0); d = math.sqrt((p.x - lx) ^ 2 + p.y ^ 2) end
+ local yaw, pitch, _, _, _, boom = S.Read(st, 0, math.floor(x * 10 + .5) / 10, 0, mx, my, d, 24, f, w, h, 40 + x * .73, 0, false, i / 60, 1 / 60)
+ if S.State().frozen then left = left + 1 end
+ if i > 60 then
+  local _, dy = Trail.Project(Trail.Camera(yaw or 0, pitch or 0, boom or 24, f, w, h, Trail.PivotHeight(), cam), 5, 0, 3.6)
+  local _, ty = Trail.Project(Trail.Camera(0, .4, 25, f, w, h, Trail.PivotHeight(), cam), 5, 0, 3.6)
+  worst = math.max(worst, math.abs((dy or 9999) - ty))
+ end
+end
+S.Reset(); Trail.pinLeft = nil
+emit({ worst = worst, left = left })`);
+	if (process.env.SHOW) console.log('climb', out);
+	assert.equal(out.left, 0, 'never taken for left behind');
+	assert.ok(out.worst < 6, `${out.worst} px off the ground`);
+});
+
 // Reported from play (a hill in the Barrens behind the character): the client keeps the camera 6 yards off and says
 // 30 all the while. Taken for 30, a low view read as one looking steeply down, and the trail hung at the shoulders.
 test('a camera that a hill behind the character brings in is measured, not taken to be where the client says', () => {
