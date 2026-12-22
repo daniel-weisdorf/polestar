@@ -2060,6 +2060,31 @@ test("beside the route's line on a hillside the trail lies on the ground, from t
  `, 'stub.cvars.cameraSavedPitch="20"')>0);
 });
 
+// Reported from play: the minimap's line runs from the player straight to the route ahead, and the ground trail went
+// to a line ten yards to the left first.
+test("beside the route's line the trail runs straight from the player to the route ahead, where that can be walked", () => {
+ for (const open of [true, false]) assert.ok(runtime(groundKit + `
+ W.engine(function(c,x,y,out) out[1],out[-1]=30,0; return 1 end)
+ Polestar.Nav.walk={Floor=function() return 30 end}
+ enable(); frame(2.1)
+ local asked=0
+ if NS.Terrain.Walkable then NS.Terrain.Walkable=function(c,px,py,z,x,y) asked=asked+1; return ${open} end end
+ local y0=W.py; W.speed=7
+ for i=1,30 do W.py=W.py-10/30; W.px=W.px+.05; frame(.05) end
+ frame(.5); frame(.5)
+ local _,shown=R.Fades()
+ -- How far to the side of the player each sparkle within 14 yards is, over how far ahead: a straight line's is even.
+ local lo,hi,n=9,0,0
+ for i=1,shown.n do local q=shown[i] local dx,dy=q.x-W.px,math.abs(q.y-W.py)
+  if q.x and dx*dx+dy*dy<14*14 and dx*dx+dy*dy>9 then n=n+1; lo,hi=math.min(lo,dy/math.max(dx,.01)),math.max(hi,dy/math.max(dx,.01)) end
+ end
+ ok(n>=3,"sparkles by the player: "..n)
+ if ${open} then ok(asked>0 and hi<.5 and hi-lo<.12,("straight on: %.2f to %.2f"):format(lo,hi))
+ else ok(hi>.7,"what can't be walked is not led over: "..hi) end
+ near(W.writes,0)
+ `, 'stub.cvars.cameraSavedPitch="20"')>0);
+});
+
 test("ground as steep as is walked keeps its heights", () => {
  assert.ok(runtime(groundKit + `
  -- 42 degrees: 3.8 yd a cell, which the maps' rounding makes 4 and now and then 2 or 6.

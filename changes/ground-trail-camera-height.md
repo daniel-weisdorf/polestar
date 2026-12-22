@@ -13,3 +13,8 @@ section: players
   turn the camera, nor flies up for a moment when you spin round.
 - The ground trail no longer stops short in cities where something hangs over
   the street, as in Orgrimmar.
+- Beside the route, the ground trail now leads straight from you to the route
+  ahead, like the line on the minimap, wherever you can walk that way. It used
+  to go sideways to the nearest point of the route first.
+- The ground trail stays on the ground when a hill, a wall or a tree behind you
+  pushes the camera in close.

@@ -70,6 +70,7 @@ local rib = {
 	slx = {}, sly = {}, srx = {}, sry = {},
 	merge = { along = 0, offX = 0, offY = 0, par = false },
 	under = { step = 0 }, -- the ground the character stands on (rib.footing)
+	line = {}, -- the straight line from the character to the route ahead, when they are beside it (rib.setupLine)
 }
 function rib.unsnap(tex)
 	if tex.SetSnapToPixelGrid then tex:SetSnapToPixelGrid(false) end
@@ -1141,8 +1142,9 @@ end
 -- from the last reading. Level with the feet, that pin says nothing of the ground the route leads to (dz).
 function Render.Steered(c, px, py, ax, ay, d3, zoom, focal, width, height, feet, up, dt)
 	local looking = IsMouselooking and IsMouselooking() and true or false
-	local yaw, pitch, miss, read, d2 = Trail.Steer.Read(camState, c, px, py, ax, ay, d3, zoom, focal, width, height, feet, ownFacing(), looking, clock, dt)
+	local yaw, pitch, miss, read, d2, boom = Trail.Steer.Read(camState, c, px, py, ax, ay, d3, zoom, focal, width, height, feet, ownFacing(), looking, clock, dt)
 	if not yaw then return nil, pitch end
+	camState.boom = boom
 	camState.gx, camState.gy, camState.lift, camState.liftVel, camState.guess, camState.spikePitch = nil, nil, 0, 0, nil, nil
 	camState.pitch, camState.pitchAt, camState.locked, camState.stale = pitch, clock, true, false
 	camState.adrift, camState.lost, camState.lostAt, camState.reckoned, camState.exact = false, false, nil, false, read
@@ -1886,6 +1888,13 @@ end
 -- Parallel steering and confirmed cliff-drop helpers shared by sparkles, chevrons, and ribbon.
 function rib.mergeOffset(a)
 	local m = rib.merge
+	if m.line then
+		local u = (a - m.along) / m.lineSpan
+		if u >= 1 then return 0, 0 end
+		if u <= 0 then return m.offX, m.offY end
+		local x, y = Trail.PointAt(m.path, a)
+		return m.px + m.lineX * u - x, m.py + m.lineY * u - y
+	end
 	if m.par then
 		if a >= m.mergeEnd then return 0, 0 end
 		if a <= m.along then return m.offX, m.offY end
@@ -1931,6 +1940,13 @@ function rib.shiftedZ(wx, wy, ox, oy, pz)
 	if not pz then return pz end
 	local m, rise = rib.merge, heights.rise or 0
 	local out, off = ox * ox + oy * oy, m.offX * m.offX + m.offY * m.offY
+	local over = m.line and rib.lineZ(wx, wy)
+	if over then
+		-- (Where the line comes in to the route the heights go over to the route's, which are evened out.)
+		local sz = Terrain and Terrain.HeightBilinear and Terrain.HeightBilinear(wx, wy, over, nil, true)
+		if sz and math.abs(sz - over) <= 3 then over = sz end
+		return pz + (over - pz) * math.min(1, out / 2.25)
+	end
 	if rise ~= 0 and off > 0 then pz = pz + rise * math.min(1, math.sqrt(out / off)) end
 	if out > 2.25 and Terrain and Terrain.HeightBilinear then
 		local sz = Terrain.HeightBilinear(wx, wy, pz, nil, true)
@@ -1981,9 +1997,85 @@ function rib.footing(stripZ, off, c, px, py, floor, dt)
 	return z + u.step
 end
 
-function rib.setupMerge(path, rawSmooth, liveProg, along, dist, px, py, offX, offY)
+-- Beside the route the trail runs straight from the character to a place on the route ahead, as the arrow points and
+-- as the minimap's line does, where the maps say that line can be walked. Led to the nearest place on the route
+-- instead, it goes off sideways first, to ground there is no need to walk. The place ahead: the one the arrow aims at
+-- by sight, else LINE_RUN times as far on as the route is to the side; it is kept while it is walked up to.
+local LINE_BESIDE, LINE_RUN, LINE_LEAST, LINE_MOST = 1, 4, 14, 100 -- yards; times; yards
+local LINE_EVERY, LINE_EASE = 0.25, 0.15 -- seconds between two looks; ... a new place is gone over to in
+local LINE_STEP = 3 -- yards between the heights kept of the ground under the line
+function rib.setupLine(path, rawSmooth, liveProg, along, dist, c, px, py, baseZ, dt)
+	local m, l = rib.merge, rib.line
+	m.line = nil
+	if l.of ~= rawSmooth or not rawSmooth then l.of, l.at, l.want, l.tried = rawSmooth, nil, nil, nil end
+	if not (rawSmooth and dist and dist > LINE_BESIDE and baseZ and heights.path and Terrain and Terrain.Walkable) then
+		l.at, l.want, l.tried = nil, nil, nil
+		return
+	end
+	local origin, last = path.origin or 0, path.total
+	local drops = path.dropGaps or path.drops
+	if drops then -- (never past the lip of a drop)
+		for i = 1, #drops do
+			local lip = drops[i].from or drops[i].lipAt
+			if lip > along and lip < last then last = lip end
+		end
+	end
+	if not l.tried or clock - l.tried >= LINE_EVERY then
+		l.tried = clock
+		local far = math.max(LINE_LEAST, math.min(LINE_MOST, LINE_RUN * dist))
+		local sure
+		if liveProg and liveProg.sighted and liveProg.aimX and liveProg.off > (liveProg.body or 24) then
+			local a, off = Trail.NearestLocal(path, liveProg.aimX, liveProg.aimY, along + 80, 80)
+			if a and off < 3 and a > along + MERGE then far, sure = a - along, true end
+		end
+		local kept = l.want and l.want - origin - along
+		if kept and not sure and kept >= math.max(MERGE, far * 0.6) and kept <= far * 1.6 then far = kept end
+		local found
+		for _ = 1, 6 do
+			local a = math.min(along + far, last)
+			if a - along < math.min(MERGE, dist) or a - along < 4 then break end
+			local x, y = Trail.PointAt(path, a)
+			local can = Terrain.Walkable(c, px, py, baseZ, x, y)
+			if can == nil then break end
+			if can then found = a break end
+			far = (a - along) * 0.65
+		end
+		l.want = found and found + origin or nil
+	end
+	if not l.want then l.at = nil return end
+	l.at = l.at and l.at + (l.want - l.at) * (1 - math.exp(-dt / LINE_EASE)) or l.want
+	local a = math.min(l.at - origin, last)
+	if a - along < 4 then return end
+	local x, y = Trail.PointAt(path, a)
+	m.line, m.path, m.px, m.py, m.lineSpan, m.lineX, m.lineY = true, path, px, py, a - along, x - px, y - py
+	-- The ground under it, step by step from the character's feet: which of the maps' surfaces is meant.
+	if not l.x or (l.x - px) ^ 2 + (l.y - py) ^ 2 > 0.25 or (l.toX - x) ^ 2 + (l.toY - y) ^ 2 > 0.25 or math.abs(l[0] - baseZ) > 0.5 then
+		local long = math.sqrt(m.lineX * m.lineX + m.lineY * m.lineY)
+		local n = math.max(1, math.ceil(long / LINE_STEP))
+		local z = baseZ
+		l.x, l.y, l.toX, l.toY, l.n, l[0] = px, py, x, y, n, baseZ
+		for i = 1, n do
+			z = Terrain.HeightBilinear(px + m.lineX * i / n, py + m.lineY * i / n, z, nil, true) or z
+			l[i] = z
+		end
+	end
+end
+-- About how high the ground is under that line, abreast of a place.
+function rib.lineZ(wx, wy)
+	local m, l = rib.merge, rib.line
+	local d2 = m.lineX * m.lineX + m.lineY * m.lineY
+	if d2 < 1 then return nil end
+	local u = ((wx - m.px) * m.lineX + (wy - m.py) * m.lineY) / d2 * l.n
+	if u <= 0 then return l[0] elseif u >= l.n then return l[l.n] end
+	local i = math.floor(u)
+	return l[i] + (l[i + 1] - l[i]) * (u - i)
+end
+
+function rib.setupMerge(path, rawSmooth, liveProg, along, dist, c, px, py, offX, offY, baseZ, dt)
 	local m = rib.merge
 	m.along, m.offX, m.offY, m.par = along, offX, offY, false
+	rib.setupLine(path, rawSmooth, liveProg, along, dist, c, px, py, baseZ, dt)
+	if m.line then return end
 	if not (liveProg and liveProg.parLeadX and liveProg.parLeadY and liveProg.parRejoinAlong and rawSmooth and dist and dist > 0.5) then return end
 	local rejoinSmooth = Trail.MapAlong(rawSmooth, liveProg.parRejoinAlong - (rawSmooth.walkAlongOffset or 0))
 	local rejoinAt = rejoinSmooth and (rejoinSmooth - (path.origin or 0)) or nil
@@ -2841,6 +2933,7 @@ local function drawCamera(width, height, ax, ay, d3, used, markerWhy)
 	camState.reads = Terrain and heights.path and baseZ and readsAllowed(path, dist, along) or false
 	-- The trail's own pin is steered to where the camera sees it (Steer.lua); any other stays where it leads, and
 	-- is read there when it is in view.
+	camState.boom = nil
 	local yaw, pitch, dz, d2, miss, carried = fromPin(c, px, py, path, ax, ay, d3, zoom, focal, width, height, baseZ, up, dt)
 	local fromWhy = pitch
 	local measured = yaw ~= nil
@@ -2903,6 +2996,8 @@ local function drawCamera(width, height, ax, ay, d3, used, markerWhy)
 	camState.loose = loose
 	-- (The tilt goes flat as the trail shortens, and is the one read again the moment something reads it.)
 	if camState.adrift and pitch > camState.flatView then pitch = pitch + (camState.flatView - pitch) * loose end
+	-- (Something behind the character may keep the camera nearer than it was asked to be: Steer.lua measures it.)
+	zoom = camState.boom or zoom
 	-- Check cached ground height behind the character so the virtual camera boom lifts over slopes behind us.
 	if pitch < 0.08 and zoom > 1 and baseZ and Terrain and Terrain.CrossHeight then
 		local back = zoom * math.cos(pitch)
@@ -2934,15 +3029,16 @@ local function drawCamera(width, height, ax, ay, d3, used, markerWhy)
 		local u = (clock - inAt) / FADE
 		if u >= 1 then inAt = nil else reveal = reveal * eased(u) end
 	end
-	-- Off the route's line (it runs a few yards beside you): follow the arrow's
-	-- parallel lead while approved by Follow, else leave from your feet and join
-	-- the route over MERGE yards.
+	-- Off the route's line (it runs a few yards beside you): straight on to the
+	-- route ahead where that can be walked; else follow the arrow's parallel lead
+	-- while approved by Follow, else leave from your feet and join the route over
+	-- MERGE yards.
 	local offX, offY = 0, 0
 	if dist then
 		local qx, qy = Trail.PointAt(path, along)
 		offX, offY = px - qx, py - qy
 	end
-	rib.setupMerge(path, rawSmooth, liveProg, along, dist, px, py, offX, offY)
+	rib.setupMerge(path, rawSmooth, liveProg, along, dist, c, px, py, offX, offY, baseZ and baseZ - up, dt)
 	local spacing = db.groundGap
 	local sightAllowed = db.groundSight and camState.reads
 	local sightReady = sightAllowed and Terrain.Begin(c, px, py, clock, true)
@@ -3481,8 +3577,8 @@ function Render.ProbeLine()
 	local pins = (p.pinReads or p.pinReadsBack) and (", the pinned marker reads %s by its bearing from the character and %s from the camera%s"):format(
 		p.pinReads and n(p.pinReads) or "nothing", p.pinReadsBack and n(p.pinReadsBack) or "nothing", p.pinNear and " (too near to go by)" or "") or ""
 	local s = p.steer
-	local steer = s and s.active and ("pin steered: %d moves, %d readings, %d refused, lost %d times, unseen for %s s, %s"):format(
-		s.hops, s.reads, s.refused, s.lost, n(s.blind),
+	local steer = s and s.active and ("pin steered: %d moves, %d readings, %d refused, lost %d times, unseen for %s s, camera at %s yd, %s"):format(
+		s.hops, s.reads, s.refused, s.lost, n(s.blind), s.boom and n(s.boom) or "?",
 		s.frozen == nil and "pins not seen to be left behind or not" or s.frozen and "pins left at their height" or "pins kept level")
 		or "pin not steered" .. (s and s.why and " (" .. tostring(s.why) .. ")" or "")
 	local long = p.drawn and ("drawn for %s yd%s"):format(n(p.drawn), p.visible and (", %s in view"):format(n(p.visible)) or "") or "drawn"

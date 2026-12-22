@@ -44,7 +44,12 @@ local blind, doubt, tries = 0, 0, 0
 local lastFacing
 local weak = false             -- whether the last tilt read was from a place that says little of it (telling)
 local cam = {}
-local stats = { hops = 0, refused = 0, lost = 0, reads = 0 }
+local stats = { hops = 0, refused = 0, lost = 0, reads = 0, near = 0 }
+-- How far the camera really is (reckonBoom): `yards`, `sure` how well they are known, `drawn` the yards drawn with,
+-- `settled` whether the last two times it was measured agree, `zoom` the client's figure they are for, `hopPitch`
+-- the tilt when it was last measured, `seen` how many seconds ago that was.
+local boom = { sure = 0, seen = 0, settled = true, paint = 0 }
+local last = {}                -- the last paint's reading: the pin's place from the character's, and its marker
 
 local function turn(a)
 	a = a % (2 * pi)
@@ -66,6 +71,7 @@ function Steer.Reset()
 	was.x, easeYaw, easePitch, fresh, weak = nil, 0, 0, false, false
 	held, heldRate, offRead = nil, nil, nil
 	lastX, lastY, faceStep, lastStep = nil, nil, 0, 0
+	boom.yards, boom.drawn, boom.zoom, boom.hopPitch, last.x = nil, nil, nil, nil, nil
 end
 
 -- The way the view is turned, from a reading `y`. The character's facing is known to the instant and the view is
@@ -90,7 +96,7 @@ end
 function Steer.State()
 	local active, why = Steer.Active()
 	return { active = active, why = why, hops = stats.hops, refused = stats.refused, lost = stats.lost, reads = stats.reads,
-		blind = blind, lag = lag, old = readOld, frozen = Trail.pinLeft, x = pin and pin.x, y = pin and pin.y,
+		blind = blind, boom = boom.drawn, measuredBoom = stats.near, lag = lag, old = readOld, frozen = Trail.pinLeft, x = pin and pin.x, y = pin and pin.y,
 		at = pin and pin.at, feet = pin and pin.feet }
 end
 
@@ -147,6 +153,61 @@ local function telling(way, tilt, x, y, z, zoom, focal, width, height, pivot)
 	return max(0, min(1, (abs(b - a) / 1e-3 / focal - TELLS_NONE) / (TELLS_ALL - TELLS_NONE)))
 end
 
+-- How far the camera is from the character. GetCameraZoom says how far it was asked to be: with a hill, a wall or a
+-- tree behind the character the client brings it in, to 6 yards of 30, and says 30 still. Read with 30, a pin 9 yards
+-- ahead of a camera lying low is a camera looking steeply down, and the trail stands at the character's shoulders.
+-- One pin's marker cannot tell the two apart. Two can: the camera is the same just before and just after the pin is
+-- moved, and only at one distance do both places give the same tilt. (On 1.60.1, a camera with nothing behind it:
+-- 25.1 yards measured for a zoom of 23.9, both markers then to 0.1 px.)
+local BOOM_LEAST, BOOM_OVER = 1, 1.5 -- yards: the nearest it is taken to be, and the furthest over the client's figure
+local BOOM_NOISE = 0.002       -- radians the two tilts differ by in a view held still ...
+local BOOM_TURNING = 0.7      -- ... and more, by this share of what the view moved between the two paints
+local BOOM_IN = 0.8            -- of the client's distance: nearer than this the camera has been brought in
+local BOOM_LOOK = 0.03        -- radians the tilt seems to have changed by before the distance is measured again
+local BOOM_EASE = 0.06         -- seconds a new distance is gone over to in
+local BOOM_STALE = 3           -- seconds after which it is measured again whatever the view does
+local BOOM_AGAIN = 0.4         -- seconds between two measures of a camera held in
+local swungIn = false          -- whether it was just found to be another: the tilt read is another too, at once
+local function tiltsApart(d, x, y, ax, ay, focal, width, height, pivot)
+	local y1, p1, m1 = Trail.SolveCamera(last.x, last.y, last.ax, last.ay, d, focal, width, height, last.yaw, last.pitch, false, last.dz, pivot)
+	local y2, p2, m2 = Trail.SolveCamera(x, y, ax, ay, d, focal, width, height, last.yaw, last.pitch, false, 0, pivot)
+	if not (y1 and y2) or m1 > 2 or m2 > 2 then return nil end
+	return p2 - p1 - tilting * boom.dt
+end
+local function reckonBoom(x, y, ax, ay, dt, zoom, focal, width, height, pivot)
+	boom.dt = dt
+	local d, most = boom.yards, zoom + BOOM_OVER
+	local grade, e
+	for _ = 1, 5 do -- (the difference goes by the distance nearly evenly)
+		e = tiltsApart(d, x, y, ax, ay, focal, width, height, pivot)
+		local f = e and tiltsApart(d + 0.5, x, y, ax, ay, focal, width, height, pivot)
+		if not f then return end
+		grade = (f - e) / 0.5
+		if abs(grade) < 5e-4 then return end
+		local to = max(BOOM_LEAST, min(most, d - e / grade))
+		local go = abs(to - d)
+		d = to
+		if go < 0.02 then break end
+	end
+	e = tiltsApart(d, x, y, ax, ay, focal, width, height, pivot)
+	if not e then return end
+	local noise = (BOOM_NOISE + BOOM_TURNING * (abs(tilting) + abs(turning) * 0.3) * dt) / abs(grade)
+	if abs(e / grade) > 3 * noise then return end -- the two places cannot be had from one camera
+	stats.near = stats.near + 1
+	boom.hopPitch = nil
+	-- What was measured before counts for less the longer ago it was: a camera can be brought in at any time.
+	local before = boom.sure + min(1, 0.2 * boom.seen)
+	boom.seen = 0
+	local off = d - boom.yards
+	boom.settled = abs(off) < max(2 * noise, 0.05 * d)
+	if abs(off) > 3 * (noise + before) then
+		boom.yards, boom.sure, swungIn = d, noise, true
+	else
+		local k = before * before / (before * before + noise * noise)
+		boom.yards, boom.sure = boom.yards + off * k, before * sqrt(1 - k)
+	end
+end
+
 -- How far ahead a pin would show at about SHARE of the way up the screen; nil where none would.
 local function reachFor(zoom, focal, width, height, pivot)
 	Trail.Camera(yaw, pitch, zoom, focal, width, height, pivot, cam)
@@ -162,8 +223,33 @@ local function reachFor(zoom, focal, width, height, pivot)
 	return best
 end
 
-local function lead(c, px, py, feet, facing, now, zoom, focal, width, height, pivot)
-	local wait = blind <= COAST and HOP or tries < SEEK_FAST and SEEK_HOP or 1
+-- How far ahead a pin tells best how far the camera is. Where the pin is now, its marker is as good for the camera as
+-- it is thought to be as for one brought in (or let out again) and tilted otherwise: the place where the markers for
+-- the two would be furthest from each other on the screen, in view of both.
+local other = {}
+local function telltale(zoom, asked, focal, width, height, pivot)
+	if not last.x then return nil end
+	local alt = zoom > BOOM_IN * asked and zoom * 0.3 or asked + 1
+	local y1, p1, m1 = Trail.SolveCamera(last.x, last.y, last.ax, last.ay, zoom, focal, width, height, last.yaw, last.pitch, false, last.dz, pivot)
+	local y2, p2, m2 = Trail.SolveCamera(last.x, last.y, last.ax, last.ay, alt, focal, width, height, last.yaw, last.pitch, false, last.dz, pivot)
+	if not (y1 and y2) or m1 > 2 or m2 > 2 then return nil end
+	Trail.Camera(y1, p1, zoom, focal, width, height, pivot, cam)
+	Trail.Camera(y2, p2, alt, focal, width, height, pivot, other)
+	local best, most
+	for i = 1, #REACHES do
+		local x, y = REACHES[i] * cos(yaw), REACHES[i] * sin(yaw)
+		local _, a = Trail.Project(cam, x, y, 0)
+		local _, b = Trail.Project(other, x, y, 0)
+		if a and b and max(a, b) < height * 0.85 and min(a, b) > height * 0.3 and (not most or abs(a - b) > most)
+			and min(abs(a - last.ay), abs(b - last.ay)) > height * 0.03 then -- (seen to jump, too)
+			best, most = REACHES[i], abs(a - b)
+		end
+	end
+	return best and most > height * 0.01 and best or nil
+end
+
+local function lead(c, px, py, feet, facing, now, zoom, focal, width, height, pivot, apart)
+	local wait = apart or blind <= COAST and HOP or tries < SEEK_FAST and SEEK_HOP or 1
 	if pin and now - pin.at < wait then return end
 	local way, reach = yaw, nil
 	if blind > COAST then
@@ -171,7 +257,8 @@ local function lead(c, px, py, feet, facing, now, zoom, focal, width, height, pi
 		reach = SEEK[floor(tries / #ROUND) % #SEEK + 1]
 		tries = tries + 1
 	else
-		reach = reachFor(zoom, focal, width, height, pivot) or pitch > 0.6 and REACHES[1] or 40
+		reach = apart and telltale(zoom, boom.zoom, focal, width, height, pivot)
+			or reachFor(zoom, focal, width, height, pivot) or pitch > 0.6 and REACHES[1] or 40
 	end
 	for _ = 1, 4 do -- by the map's edge a nearer place may still be on it
 		if put(c, px + reach * cos(way), py + reach * sin(way), feet, now) then return end
@@ -238,6 +325,18 @@ function Steer.Read(state, c, px, py, ax, ay, d3, zoom, focal, width, height, fe
 	if not yaw then yaw, pitch = state.yaw or facing, state.pitch end
 	if not yaw then return nil, "no facing" end
 	local pivot = Trail.PivotHeight()
+	local asked = zoom
+	if boom.zoom ~= asked or not boom.yards then
+		-- (Zoomed: a camera with nothing in its way goes along; one brought in stays, unless it is asked nearer.)
+		if not boom.yards or boom.yards > BOOM_IN * boom.zoom or boom.yards > asked then boom.yards, boom.drawn = asked, nil end
+		boom.sure, boom.zoom, boom.seen, boom.settled = 1, asked, 0, true
+	end
+	boom.seen = boom.seen + dt
+	if asked > 2 then
+		boom.drawn = boom.drawn or boom.yards
+		boom.drawn = boom.drawn + (boom.yards - boom.drawn) * (1 - math.exp(-dt / BOOM_EASE))
+		zoom = boom.yards
+	end
 	-- Under mouselook the character turns with the view.
 	lastStep, faceStep = faceStep, facing and lastFacing and turn(facing - lastFacing) or 0
 	if looking then yaw = yaw + faceStep end
@@ -256,6 +355,7 @@ function Steer.Read(state, c, px, py, ax, ay, d3, zoom, focal, width, height, fe
 	readOld = false
 	local settled = now - pin.at >= SETTLE
 	local measured, miss, tells = false, nil, 1
+	boom.paint, swungIn = boom.paint + 1, false
 	local climbed = false
 	-- For a frame or two after a move the game shows the pin where it was. The camera is known well enough to tell
 	-- which of the two the marker shows, and either is as good a reading.
@@ -265,9 +365,23 @@ function Steer.Read(state, c, px, py, ax, ay, d3, zoom, focal, width, height, fe
 		Trail.Camera(yaw, max(-1.2, min(1.45, pitch + tilting * dt)), zoom, focal, width, height, pivot, cam)
 		local nx, ny = Trail.Project(cam, rx, ry, 0)
 		local ox, oy = Trail.Project(cam, was.x - px, was.y - py, 0)
-		if ox and (not nx or (ox - ax) ^ 2 + (oy - ay) ^ 2 < (nx - ax) ^ 2 + (ny - ay) ^ 2) then
+		local still = ox and (not nx or (ox - ax) ^ 2 + (oy - ay) ^ 2 < (nx - ax) ^ 2 + (ny - ay) ^ 2)
+		-- (A camera just brought in shows neither where it was thought to be. The marker goes over from the one place
+		-- to the other in a jump, though, and the view moves it by little from one paint to the next.)
+		if ox and last.x and last.at == boom.paint - 1 then
+			local jump = sqrt((ax - last.ax) ^ 2 + (ay - last.ay) ^ 2)
+			local swept = (abs(faceStep) + abs(tilting) * dt) * focal
+			if jump > height * 0.02 + 1.5 * swept then still = false
+			elseif nx and jump < height * 0.005 + 0.5 * swept and (nx - ox) ^ 2 + (ny - oy) ^ 2 > (height * 0.04) ^ 2 then still = true end
+		end
+		if still then
 			old, readOld = true, true
 		else
+			-- Seen in both places, a paint apart.
+			if asked > 2 and last.x and last.at == boom.paint - 1 and blind < COAST and dt < 0.1 then
+				reckonBoom(pin.x - sx, pin.y - sy, ax, ay, dt, asked, focal, width, height, pivot)
+				zoom = boom.yards
+			end
 			was.x, fresh = nil, true
 		end
 		settled = true
@@ -287,6 +401,8 @@ function Steer.Read(state, c, px, py, ax, ay, d3, zoom, focal, width, height, fe
 		local y, p, m = Trail.SolveCamera(mx, my, ax, ay, zoom, focal, width, height,
 			seek and math.atan2(my, mx) or yaw, seek and 0.35 or pitch, false, dz, pivot)
 		if y and m <= 2 and p > -0.35 and not (seek and ay < height * 0.3) then
+			last.x, last.y, last.dz, last.ax, last.ay, last.at = mx, my, dz, ax, ay, boom.paint
+			last.yaw, last.pitch = y, p
 			local dragged = not looking and IsMouseButtonDown and IsMouseButtonDown("LeftButton")
 			if held and facing and not seek and not dragged then
 				local way = facing - lag * faceStep + held
@@ -309,6 +425,7 @@ function Steer.Read(state, c, px, py, ax, ay, d3, zoom, focal, width, height, fe
 			-- A marker that is somewhere else again would swing the whole view round: a sudden swing waits until
 			-- it has lasted.
 			local swung = readPitch and blind < COAST and (abs(turn(y - yaw)) > SWING_YAW or abs(p - pitch) > SWING_PITCH and not weak)
+			if swungIn then swung = false end
 			doubt = swung and doubt + dt or 0
 			if swung and doubt < DOUBT then
 				stats.refused = stats.refused + 1
@@ -357,13 +474,20 @@ function Steer.Read(state, c, px, py, ax, ay, d3, zoom, focal, width, height, fe
 			if not looking then yaw = yaw + turning * dt end
 		end
 	end
+	-- The distance is measured again once the tilt seems to have changed (a camera brought in reads as one tilted), and
+	-- all the while the camera is held in.
+	boom.hopPitch = boom.hopPitch or readPitch
+	local measure = asked > 2 and ax and not was.x and ((doubt > 0 or not boom.settled or measured and abs(readPitch - boom.hopPitch) > BOOM_LOOK) and SEEK_HOP
+		or measured and boom.yards < BOOM_IN * asked and BOOM_AGAIN or measured and boom.seen > BOOM_STALE and HOP)
 	-- On to a better place before it leaves the middle of the view, not after; and where the feet have climbed and
 	-- the game's distance can't say what that did to the pin.
 	if (settled and not ax) or d2 < 4 or d2 > 260
 		or (ax and settled and (ax < width * 0.28 or ax > width * 0.72 or ay < height * 0.38 or ay > height * 0.85))
 		or (measured and tells < 1) or (climbed and now - pin.at > 0.5) then
 		lead(c, px, py, feet, facing, now, zoom, focal, width, height, pivot)
+	elseif measure then
+		lead(c, px, py, feet, facing, now, zoom, focal, width, height, pivot, measure)
 	end
 	if blind > COAST then return nil, "the steered pin is out of view" end
-	return yaw, pitch, miss, measured, d2
+	return yaw, pitch, miss, measured, d2, asked > 2 and boom.drawn or asked
 end

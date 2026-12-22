@@ -5824,7 +5824,14 @@ permission; `addon/Polestar_Nav/CREDITS.md`).
   between them). Beside the route's line the feet's height is the ground
   under the player (`rib.footing`; `heights.rise`: how far over the line's), and
   the heights go over to the line's as the drawn trail joins it: taken from
-  the line, a hillside a few yards off it put the whole trail yards too high. Sparkles are numbered by their yards along the route, not
+  the line, a hillside a few yards off it put the whole trail yards too high.
+  Beside the route by over a yard the trail does not go to the nearest place on
+  it but straight from the character to a place ahead (`rib.setupLine`), as the
+  arrow and the minimap's line do: the one the arrow aims at by sight, else four
+  times as far on as the route is to the side (14 to 100 yd), nearer where the
+  maps say the straight way can't be walked (`Terrain.Walkable`, looked at every
+  0.25 s), never past a drop's lip. Where no such place is found it takes the
+  arrow's parallel lead or joins the route over 10 yd, as before. Sparkles are numbered by their yards along the route, not
   along the strip (the strip's `origin` is where along the route it begins),
   so each keeps its number, its twinkle and its place when the strip is
   sampled again. The maps are read a tile (533 yd) at a time, and the next
@@ -5927,6 +5934,14 @@ permission; `addon/Polestar_Nav/CREDITS.md`).
   turn is then the facing's, the tilt is kept and the pin moved on. The client gives
   the player's place to 0.1 yd; `Steer.Place` unrounds it from how they move and the
   game's distance to the pin, which is whole, flat and a paint old.
+  How far the camera is, is measured too (`reckonBoom`): `GetCameraZoom` tells
+  what was asked for, and with a hill, a wall or a tree behind the character the
+  client brings the camera in (6 yd of 30) and says 30 still, which read as a
+  view steeply down and drew the trail at the character's shoulders. One pin
+  can't tell the two apart; the pin's old place and its new one, a paint apart,
+  give the same tilt at one distance only. It is measured at each move of the
+  pin, which is moved for it when the tilt read changes (`BOOM_LOOK`), while the
+  camera is held in, and every 3 s (`Steer.State().boom`).
   A sudden swing is not believed until it has lasted 0.25 s. `Render.Probe().steer` tells how it goes,
   and why the pin is not steered (`CanSteer`'s second result).
 

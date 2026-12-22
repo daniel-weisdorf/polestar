@@ -1105,5 +1105,13 @@ function Terrain.Clear(route, c, px, py, z, along, reach, now)
 	return max(0, clear.at - along)
 end
 
+-- Whether the player at (px, py), standing at height z, can walk straight to (x, y); nil where the maps cannot tell.
+function Terrain.Walkable(c, px, py, z, x, y)
+	local E = data(c)
+	if not (E and type(E.Sight) == "function") then return nil end
+	local ok, can = pcall(E.Sight, c, px, py, z, x, y)
+	if ok then return can end
+end
+
 function Terrain.Reset() cache, cached, cacheMap, here, cand, strip, clear = {}, 0, nil, nil, nil, {}, {} end
 function Terrain.Live() return here and here.allow and here.live or false end

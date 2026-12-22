@@ -176,7 +176,40 @@ local moved = S.State().hops - hops
 S.Reset()
 emit({ worst = math.deg(worst), moved = moved })`);
 	assert.ok(out.moved >= 3, `moved ${out.moved} times`);
-	assert.ok(out.worst < 0.1, `off by ${out.worst} degrees`);
+	// (Taken for the new place's, a marker still at the old one reads 84 degrees off. How far the camera is is
+	// measured, too, and never quite right while the view tilts this fast.)
+	assert.ok(out.worst < 0.5, `off by ${out.worst} degrees`);
+});
+
+// Reported from play (a hill in the Barrens behind the character): the client keeps the camera 6 yards off and says
+// 30 all the while. Taken for 30, a low view read as one looking steeply down, and the trail hung at the shoulders.
+test('a camera that a hill behind the character brings in is measured, not taken to be where the client says', () => {
+	const out = run(`begin()
+local S = Trail.Steer; S.Reset()
+local st, w, h = { pitch = .3, yaw = 0 }, 1600, 900
+local f, sx, sy, stale = Trail.Focal(90, h), nil, nil, 0
+local seen, cam = { free = 0, held = 0, back = 0 }, {}
+local n = 0
+local far = 30
+for i = 1, 900 do
+ far = far + ((i > 300 and i <= 600 and 6.4 or 30) - far) * .25
+ local p = S.State(); local x, y
+ if p.x and (p.x ~= sx or p.y ~= sy) and stale == 0 then stale = sx and 3 or 0; if not sx then sx, sy = p.x, p.y end end
+ if stale > 0 then stale = stale - 1; if stale == 0 then sx, sy = p.x, p.y end end
+ if sx then x, y = Trail.Project(Trail.Camera(0, .3, far, f, w, h, Trail.PivotHeight(), cam), sx - W.px, sy - W.py, 0) end
+ local yaw, pitch, _, _, _, boom = S.Read(st, 0, W.px, W.py, x, y, nil, 30, f, w, h, 0, 0, false, i / 60, 1 / 60)
+ -- The ground three yards ahead of the character: drawn how far from where it is seen.
+ local _, dy = Trail.Project(Trail.Camera(yaw or 0, pitch or 0, boom or 30, f, w, h, Trail.PivotHeight(), cam), 3, 0, 0)
+ local _, ty = Trail.Project(Trail.Camera(0, .3, far, f, w, h, Trail.PivotHeight(), cam), 3, 0, 0)
+ local part = i > 100 and i <= 300 and "free" or i > 360 and i <= 600 and "held" or i > 660 and "back"
+ if part then seen[part] = math.max(seen[part], math.abs((dy or 9999) - ty)) end
+end
+S.Reset()
+emit(seen)`);
+	if (process.env.SHOW) console.log('brought in', out);
+	assert.ok(out.free < 3, `with nothing behind it: ${out.free} px`);
+	assert.ok(out.held < 8, `held in: ${out.held} px`);
+	assert.ok(out.back < 8, `let out again: ${out.back} px`);
 });
 
 test('a marker shaking sideways does not shake the far end of the trail', () => {
