@@ -335,6 +335,24 @@ end
 local selfPin, selfQuest = false, nil
 local pinWritten = false -- PolestarCharDB.trailPin holds this session's pin (sync, below)
 
+-- The game draws no marker for a tracked pin while its showInGameNavigation is off, and WoW Forever's settings
+-- have no box for it (its AdjustInGameNavigationSettings is empty). So while a pin Polestar set for its trail or
+-- the marker is up, one found off is turned on, and set back when the pin goes or at logout.
+local navShown -- what it was before Polestar turned it on; nil while Polestar has not
+local function showMarker(on)
+	local get = C_CVar and C_CVar.GetCVar or GetCVar
+	local set = C_CVar and C_CVar.SetCVar or SetCVar
+	if not (get and set) then return end
+	if on then
+		if navShown then return end
+		local was = trackingRead(function() return get("showInGameNavigation") end)
+		if was == "0" and pcall(set, "showInGameNavigation", "1") then navShown = was end
+	elseif navShown then
+		pcall(set, "showInGameNavigation", navShown)
+		navShown = nil
+	end
+end
+
 local function trackOurPin(track)
 	local ST = C_SuperTrack
 	if ST and ST.SetSuperTrackedUserWaypoint then
@@ -479,6 +497,7 @@ local function sync(target, refresh)
 	end
 	syncBlizzard(target, W, pin, stop, map, x, y, q, refresh, trail or (pin and markerOn))
 	if selfQuest ~= nil and not blizzardSet and not wuiSet then restoreTracking() end
+	showMarker(blizzardSet and (selfPin or trail))
 	-- Such a pin of Polestar's own is written down for the character (PolestarCharDB.trailPin, named for the
 	-- trail, whose pin came first: map, x, y and the quest tracked before it), so one a logout or a crash left
 	-- behind is found and taken away at the next login. (A record from before this session is the login's to
@@ -616,6 +635,7 @@ end)
 -- Leaving the world (a logout or a reload) with a pin of Polestar's own up (the trail's, the marker's): the pin is
 -- taken away and the quest the game tracked before it is tracked again, so the game is never left tracking it.
 ns.RegisterEvent("PLAYER_LOGOUT", function()
+	showMarker(false)
 	if not selfPin then return end
 	if blizzardSet and ourPin() and C_Map and C_Map.ClearUserWaypoint then pcall(C_Map.ClearUserWaypoint) end
 	blizzardSet = false

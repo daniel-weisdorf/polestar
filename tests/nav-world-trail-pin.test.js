@@ -148,3 +148,33 @@ emit({ trailOff = trailOff, trailOn = trailOn, keptTheirs = keptTheirs })`);
 	assert.deepEqual(out.trailOn, { map: 9000, x: 0.05, tracking: true, owns: true });
 	assert.equal(out.keptTheirs, true);
 });
+
+test('the game\'s marker, found switched off, is on while the trail\'s pin is up and set back when it goes', () => {
+	const cv = 'showInGameNavigation';
+	const [out] = run(`
+nav.place(0, 0)
+SetCVar("${cv}", "0")
+Polestar.Set("nav.worldTrail", true)
+target(100)
+local on = GetCVar("${cv}")
+Polestar.Set("nav.worldTrail", false)
+local off = GetCVar("${cv}")
+Polestar.Set("nav.worldTrail", true)
+target(150, "Next")
+local again = GetCVar("${cv}")
+stub.fire("PLAYER_LOGOUT")
+emit({ on = on, off = off, again = again, out = GetCVar("${cv}") })`);
+	assert.deepEqual(out, { on: '1', off: '0', again: '1', out: '0' });
+	// Already on, or not told: nothing is written.
+	const [kept] = run(`
+nav.place(0, 0)
+local writes, set = 0, SetCVar
+SetCVar = function(k, v) if k == "${cv}" then writes = writes + 1 end return set(k, v) end
+Polestar.Set("nav.worldTrail", true)
+target(100)
+stub.cvars.${cv} = "1"
+target(150, "Next")
+Polestar.Set("nav.worldTrail", false)
+emit({ writes = writes, value = GetCVar("${cv}") })`);
+	assert.deepEqual(kept, { writes: 0, value: '1' });
+});

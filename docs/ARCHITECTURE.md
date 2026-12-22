@@ -5937,8 +5937,11 @@ permission; `addon/Polestar_Nav/CREDITS.md`).
   lying on the ground and turned another way would show a place ahead of it,
   and a solve free to turn the view wanders from the one reading to the
   other as the place is walked past, calling a view turned up exact.
-  The marker's height above the feet is the
-  strip's last sample when the pin ends the accepted baked leg, else level,
+  The marker's height above the feet is known when the pin ends the accepted
+  baked leg (the strip's last sample) or a route whose points carry their
+  heights (`pinRise`; the 3D walking maps'), as long as the game's distance
+  to the marker agrees within 1.5 yd (`riseHolds`): the pitch is then solved
+  on every paint and never held. Otherwise the marker is taken as level,
   plus a learnt `lift`: while the player moves (or falls) with no mouse
   button, mouselook or zoom change the pitch is held and the marker's
   vertical drift corrects the lift; standing still or with camera input the
