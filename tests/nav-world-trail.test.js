@@ -2036,6 +2036,30 @@ test("a strip sampled again further on leaves every sparkle its number, its plac
  `, 'stub.cvars.cameraSavedPitch="20"')>0);
 });
 
+// Reported from play, going up a small rise: the trail hangs over the ground. The feet's height was the route's own
+// at the place on it nearest the player; on a hillside a few yards beside the line that is yards off, and the whole
+// trail with it (2 to 3.5 yd on average, 10 at worst, over 40 s of a recorded run).
+test("beside the route's line on a hillside the trail lies on the ground, from the player's own height", () => {
+ for (const side of [8, -8]) assert.ok(runtime(groundKit + `
+ -- Level along the route, and climbing one yard in two across it.
+ local function bank(y) return 30+(y-5)*.5 end
+ W.engine(function(c,x,y,out) out[1],out[-1]=bank(middle(y)),0; return 1 end)
+ Polestar.Nav.walk={Floor=function(c,x,y) return bank(middle(y)) end}
+ enable(); frame(2.1); frame(.5)
+ W.speed=7
+ for i=1,20 do W.py=W.py+${side}/20; W.px=W.px+.2; frame(.05) end
+ for i=1,30 do W.px=W.px+.35; frame(.05) end
+ local _,shown=R.Fades(); local feet=bank(W.py)
+ ok(math.abs(shown.ground-feet)<1.2,"the feet stand on the ground under them: "..shown.ground..", really "..feet)
+ local sum,n=0,0
+ for i=1,shown.n do local q=shown[i]
+  if q.z then sum,n=sum+(q.z-shown.ground)-(bank(q.y)-feet),n+1 end
+ end
+ ok(n>=5 and math.abs(sum/n)<1.2,"and the trail on it: "..n.." sparkles, "..(sum/n).." yd over it")
+ near(W.writes,0)
+ `, 'stub.cvars.cameraSavedPitch="20"')>0);
+});
+
 test("ground as steep as is walked keeps its heights", () => {
  assert.ok(runtime(groundKit + `
  -- 42 degrees: 3.8 yd a cell, which the maps' rounding makes 4 and now and then 2 or 6.

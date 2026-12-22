@@ -42,6 +42,7 @@ local yaw, pitch, readYaw, readPitch
 local turning, tilting = 0, 0
 local blind, doubt, tries = 0, 0, 0
 local lastFacing
+local weak = false             -- whether the last tilt read was from a place that says little of it (telling)
 local cam = {}
 local stats = { hops = 0, refused = 0, lost = 0, reads = 0 }
 
@@ -62,7 +63,7 @@ end
 function Steer.Reset()
 	pin, yaw, pitch, readYaw, readPitch, lastFacing = nil, nil, nil, nil, nil, nil
 	turning, tilting, blind, doubt, tries = 0, 0, 0, 0, 0
-	was.x, easeYaw, easePitch, fresh = nil, 0, 0, false
+	was.x, easeYaw, easePitch, fresh, weak = nil, 0, 0, false, false
 	held, heldRate, offRead = nil, nil, nil
 	lastX, lastY, faceStep, lastStep = nil, nil, 0, 0
 end
@@ -70,15 +71,16 @@ end
 -- The way the view is turned, from a reading `y`. The character's facing is known to the instant and the view is
 -- turned with it, but for what the player drags it round by: so that difference is evened out, the more the
 -- steadier it is (a marker read alternately early and late shakes the far end of the trail sideways), and the
--- facing is followed as it is. A view being dragged round the character is taken as read.
-local function steady(y, facing, dt, dragged)
+-- facing is followed as it is. A view being dragged round the character is taken as read. `tells`: how much of the
+-- view the marker's place says (telling).
+local function steady(y, facing, dt, dragged, tells)
 	local off = turn(y - (facing - lag * faceStep))
 	if dragged or not held or dt <= 0 or abs(turn(off - held)) > 0.35 then
 		held, heldRate = off, 0
 	else
 		heldRate = heldRate + (turn(off - offRead) / dt - heldRate) * (1 - math.exp(-dt / 0.12))
 		local cutoff = 1 + 14 * abs(heldRate)
-		held = held + turn(off - held) * (1 - math.exp(-dt * 2 * pi * cutoff))
+		held = held + turn(off - held) * (1 - math.exp(-dt * 2 * pi * cutoff)) * tells
 	end
 	offRead = off
 	return facing + held
@@ -133,6 +135,18 @@ local function tiltFor(way, tilt, x, y, z, ax, ay, zoom, focal, width, height, p
 	return tilt
 end
 
+-- How much a place's marker says of the tilt, 0 to 1: the view tilts about the character, so a pin beside them
+-- hardly moves up or down the screen for it, and a pixel there is many degrees. By how far (of the focal length,
+-- a radian) its marker would move.
+local TELLS_NONE, TELLS_ALL = 0.08, 0.2
+local FACED = 0.02 -- of the focal length: how near its place a marker has to be for the view to be turned as thought
+local function telling(way, tilt, x, y, z, zoom, focal, width, height, pivot)
+	local _, a = Trail.Project(Trail.Camera(way, tilt, zoom, focal, width, height, pivot, cam), x, y, z)
+	local _, b = Trail.Project(Trail.Camera(way, tilt + 1e-3, zoom, focal, width, height, pivot, cam), x, y, z)
+	if not (a and b) then return 0 end
+	return max(0, min(1, (abs(b - a) / 1e-3 / focal - TELLS_NONE) / (TELLS_ALL - TELLS_NONE)))
+end
+
 -- How far ahead a pin would show at about SHARE of the way up the screen; nil where none would.
 local function reachFor(zoom, focal, width, height, pivot)
 	Trail.Camera(yaw, pitch, zoom, focal, width, height, pivot, cam)
@@ -165,6 +179,56 @@ local function lead(c, px, py, feet, facing, now, zoom, focal, width, height, pi
 	end
 end
 
+-- The character's place, unrounded. The client gives it to a tenth of a yard, and running it goes in steps: the
+-- whole trail with it, and the tilt read from a near pin. So it is carried on as the character moves, within what
+-- the tenth leaves open, and put to the game's distance to the pin, which is not rounded. That is the flat distance
+-- (measured on 1.60.1: ten yards up or down a hill make no difference to it) from where the character was the
+-- paint before. A client that gives the place whole is taken at its word: the tenths have to show in some places
+-- running.
+local ROUNDED, UNROUND, SHOWN = 0.1, 0.05, 8 -- yards; seconds the speed is evened out over; places
+local spot = { vx = 0, vy = 0, shown = 0 }
+local function tenth(v)
+	local t = v / ROUNDED
+	return abs(t - floor(t + 0.5)) < 0.01
+end
+function Steer.Place(c, px, py, d3, speed, now, dt)
+	if px ~= spot.px or py ~= spot.py then
+		spot.px, spot.py, spot.shown = px, py, tenth(px) and tenth(py) and spot.shown + 1 or 0
+	end
+	if spot.c ~= c or dt <= 0 or dt > 0.25 or abs(px - spot.x) > 1 or abs(py - spot.y) > 1 then
+		spot.c, spot.x, spot.y, spot.vx, spot.vy = c, px, py, 0, 0
+		return px, py
+	end
+	if speed == 0 then spot.vx, spot.vy = 0, 0 end
+	if spot.shown < SHOWN then
+		local k = (1 - math.exp(-dt / UNROUND)) / dt
+		spot.vx, spot.vy = spot.vx + (px - spot.x - spot.vx * dt) * k, spot.vy + (py - spot.y - spot.vy * dt) * k
+		spot.x, spot.y = px, py
+		return px, py
+	end
+	local ax, ay = spot.x + spot.vx * dt, spot.y + spot.vy * dt
+	local k = 1 - math.exp(-dt / 0.3)
+	local x, y = ax + (px - ax) * k, ay + (py - ay) * k
+	if pin and pin.c == c and d3 and not was.x and now - pin.at > 0.02 then
+		local rx, ry = x - spot.vx * dt - pin.x, y - spot.vy * dt - pin.y
+		local d = sqrt(rx * rx + ry * ry)
+		local miss = d3 - d
+		if d > 1 and abs(miss) < 0.3 then x, y = x + rx / d * miss * 0.5, y + ry / d * miss * 0.5 end
+	end
+	local half = ROUNDED / 2
+	x = x + (max(px - half, min(px + half, x)) - x) * 0.5
+	y = y + (max(py - half, min(py + half, y)) - y) * 0.5
+	x, y = max(px - ROUNDED, min(px + ROUNDED, x)), max(py - ROUNDED, min(py + ROUNDED, y))
+	k = (1 - math.exp(-dt / UNROUND)) / dt
+	local vx, vy = spot.vx + (x - ax) * k, spot.vy + (y - ay) * k
+	if speed then
+		local v, top = sqrt(vx * vx + vy * vy), speed * 1.1 + 0.3
+		if v > top then vx, vy = vx * top / v, vy * top / v end
+	end
+	spot.x, spot.y, spot.vx, spot.vy = x, y, vx, vy
+	return x, y
+end
+
 -- The camera now: yaw, pitch and the solve's miss, and whether it was measured this paint (false: carried on from
 -- the last reading). nil and why where it is not known: Render then goes by what else it has.
 -- ax, ay, d3: the marker in view, as Render reads it (nil: not in view). feet: the character's feet in the walking
@@ -191,7 +255,7 @@ function Steer.Read(state, c, px, py, ax, ay, d3, zoom, focal, width, height, fe
 	local d2 = sqrt(rx * rx + ry * ry)
 	readOld = false
 	local settled = now - pin.at >= SETTLE
-	local measured, miss = false, nil
+	local measured, miss, tells = false, nil, 1
 	local climbed = false
 	-- For a frame or two after a move the game shows the pin where it was. The camera is known well enough to tell
 	-- which of the two the marker shows, and either is as good a reading.
@@ -226,13 +290,25 @@ function Steer.Read(state, c, px, py, ax, ay, d3, zoom, focal, width, height, fe
 			local dragged = not looking and IsMouseButtonDown and IsMouseButtonDown("LeftButton")
 			if held and facing and not seek and not dragged then
 				local way = facing - lag * faceStep + held
-				if abs(turn(way - y)) < 0.05 then
-					p = tiltFor(way, p, mx, my, dz, ax, ay, zoom, focal, width, height, pivot) or p
+				local near = abs(turn(way - y)) < 0.05
+				tells = telling(way, pitch, mx, my, dz, zoom, focal, width, height, pivot)
+				if near or tells < 1 then
+					local tilt = tiltFor(way, near and p or pitch, mx, my, dz, ax, ay, zoom, focal, width, height, pivot)
+					-- From a pin beside the character neither turn nor tilt can be solved: the turn is the facing's,
+					-- then, unless the marker shows that it is not.
+					if tilt and not near then
+						local ux, uy = Trail.Project(Trail.Camera(way, tilt, zoom, focal, width, height, pivot, cam), mx, my, dz)
+						near = ux and (ux - ax) ^ 2 + (uy - ay) ^ 2 < (FACED * focal) ^ 2
+						if near then y = way end
+					end
+					if tilt and near then p = tilt end
 				end
+				if not near then tells = min(tells, telling(y, p, mx, my, dz, zoom, focal, width, height, pivot)) end
 			end
+			if tells < 1 and readPitch then p = pitch + (p - pitch) * tells end
 			-- A marker that is somewhere else again would swing the whole view round: a sudden swing waits until
 			-- it has lasted.
-			local swung = readPitch and blind < COAST and (abs(turn(y - yaw)) > SWING_YAW or abs(p - pitch) > SWING_PITCH)
+			local swung = readPitch and blind < COAST and (abs(turn(y - yaw)) > SWING_YAW or abs(p - pitch) > SWING_PITCH and not weak)
 			doubt = swung and doubt + dt or 0
 			if swung and doubt < DOUBT then
 				stats.refused = stats.refused + 1
@@ -257,11 +333,11 @@ function Steer.Read(state, c, px, py, ax, ay, d3, zoom, focal, width, height, fe
 				end
 				local left = fresh and 1 or math.exp(-dt / EASE)
 				easeYaw, easePitch, fresh = easeYaw * left, easePitch * left, false
-				readYaw, readPitch, miss, measured = y, p, m, true
+				readYaw, readPitch, miss, measured, weak = y, p, m, true, tells < 1
 				yaw, pitch = y + easeYaw + lag * turning * dt, p + easePitch + lag * tilting * dt
 				if facing then
 					if seek then held = nil end
-					local even = steady(y, facing, dt, dragged)
+					local even = steady(y, facing, dt, dragged, tells)
 					if not dragged then yaw, easeYaw = even, 0 end
 				end
 				stats.reads = stats.reads + 1
@@ -274,7 +350,9 @@ function Steer.Read(state, c, px, py, ax, ay, d3, zoom, focal, width, height, fe
 		if blind <= COAST and blind + dt > COAST then stats.lost = stats.lost + 1 end
 		blind = blind + dt
 		if blind <= COAST then
-			-- Carried on as it was turning.
+			-- Carried on as it was turning, and less and less.
+			local on = math.exp(-dt / 0.1)
+			tilting, turning = tilting * on, turning * on
 			pitch = max(-1.2, min(1.45, pitch + tilting * dt))
 			if not looking then yaw = yaw + turning * dt end
 		end
@@ -283,7 +361,7 @@ function Steer.Read(state, c, px, py, ax, ay, d3, zoom, focal, width, height, fe
 	-- the game's distance can't say what that did to the pin.
 	if (settled and not ax) or d2 < 4 or d2 > 260
 		or (ax and settled and (ax < width * 0.28 or ax > width * 0.72 or ay < height * 0.38 or ay > height * 0.85))
-		or (climbed and now - pin.at > 0.5) then
+		or (measured and tells < 1) or (climbed and now - pin.at > 0.5) then
 		lead(c, px, py, feet, facing, now, zoom, focal, width, height, pivot)
 	end
 	if blind > COAST then return nil, "the steered pin is out of view" end

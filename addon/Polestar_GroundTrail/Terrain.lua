@@ -395,6 +395,9 @@ function Terrain.HeightBilinear(x, y, refZ, swimming, cachedOnly)
 	return bilinearFrom(x, y, z0, marks0, wet, cachedOnly), z0
 end
 
+-- Whether the map read now has the ground's own height at every place, not one a cell in steps of 2 yd.
+function Terrain.Exact() return here and here.fmt6 or false end
+
 -- Cached-only lateral ground height for ribbon edge banking and behind-camera terrain checks.
 -- Never decodes tiles or allocates tables; falls back smoothly to refZ on cliffs or unread cells.
 function Terrain.CrossHeight(x, y, refZ, maxDelta)

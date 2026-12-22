@@ -5821,7 +5821,10 @@ permission; `addon/Polestar_Nav/CREDITS.md`).
   "walking-map estimate"), never the floor the arrow follows, which is the
   rounded height of the cell under the player and rises in steps up a slope
   (a trail drawn from it hops with each step and hangs above the ground
-  between them). Sparkles are numbered by their yards along the route, not
+  between them). Beside the route's line the feet's height is the ground
+  under the player (`rib.footing`; `heights.rise`: how far over the line's), and
+  the heights go over to the line's as the drawn trail joins it: taken from
+  the line, a hillside a few yards off it put the whole trail yards too high. Sparkles are numbered by their yards along the route, not
   along the strip (the strip's `origin` is where along the route it begins),
   so each keeps its number, its twinkle and its place when the strip is
   sampled again. The maps are read a tile (533 yd) at a time, and the next
@@ -5920,7 +5923,11 @@ permission; `addon/Polestar_Nav/CREDITS.md`).
   between the two is evened out (not while the view is dragged round); the pin's
   marker then gives the tilt. How many frames the marker is behind the view is
   learnt from the facing while the view turns (`Steer.State().lag`) and made up
-  for. A sudden swing is not believed until it has lasted 0.25 s. `Render.Probe().steer` tells how it goes,
+  for. A pin beside the character says next to nothing of the tilt (`telling`): the
+  turn is then the facing's, the tilt is kept and the pin moved on. The client gives
+  the player's place to 0.1 yd; `Steer.Place` unrounds it from how they move and the
+  game's distance to the pin, which is whole, flat and a paint old.
+  A sudden swing is not believed until it has lasted 0.25 s. `Render.Probe().steer` tells how it goes,
   and why the pin is not steered (`CanSteer`'s second result).
 
   Camera pose: the client exposes no camera pitch or yaw. The only

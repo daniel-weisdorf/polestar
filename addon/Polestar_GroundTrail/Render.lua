@@ -69,6 +69,7 @@ local rib = {
 	scx = {}, scy = {}, sd = {}, sa = {}, sf = {}, pBrk = {},
 	slx = {}, sly = {}, srx = {}, sry = {},
 	merge = { along = 0, offX = 0, offY = 0, par = false },
+	under = { step = 0 }, -- the ground the character stands on (rib.footing)
 }
 function rib.unsnap(tex)
 	if tex.SetSnapToPixelGrid then tex:SetSnapToPixelGrid(false) end
@@ -1923,13 +1924,63 @@ function rib.crossesDropGap(path, a0, a1)
 	end
 	return false
 end
+-- The ground at a place drawn beside the route, `ox`, `oy` yards off it: between the feet, `heights.rise` yards over
+-- the route's own ground beside them, and the route the heights go from one to the other, which says which surface
+-- the maps have there is meant, and is taken where they have none.
 function rib.shiftedZ(wx, wy, ox, oy, pz)
-	if pz and (ox * ox + oy * oy) > 2.25 and Terrain and Terrain.HeightBilinear then
+	if not pz then return pz end
+	local m, rise = rib.merge, heights.rise or 0
+	local out, off = ox * ox + oy * oy, m.offX * m.offX + m.offY * m.offY
+	if rise ~= 0 and off > 0 then pz = pz + rise * math.min(1, math.sqrt(out / off)) end
+	if out > 2.25 and Terrain and Terrain.HeightBilinear then
 		local sz = Terrain.HeightBilinear(wx, wy, pz, nil, true)
 		if sz and math.abs(sz - pz) <= 6.0 then return sz end
 	end
 	return pz
 end
+
+-- The character's place, unrounded (Steer.Place).
+function rib.place(c, px, py, d3, dt)
+	if not Trail.Steer then return px, py end
+	return Trail.Steer.Place(c, px, py, d3, ownSpeed(), clock, dt)
+end
+
+-- The ground the character stands on. The route's height beside them is not it: on a hillside a few yards off the
+-- route's line are yards up or down, and a trail drawn from the line's height hangs over the ground by as much.
+-- `floor`: the floor the arrow follows, up to a quarter of a second old (which of the maps' surfaces is meant).
+-- Where the maps have nothing underfoot (a rock, a bush) the ground last stood on is held for a few yards. A step
+-- from one surface to another is eased out; a slope is followed as it is walked.
+local FOOTING_HELD, FOOTING_EASE = 8, 0.12 -- yards; seconds
+function rib.footing(stripZ, off, c, px, py, floor, dt)
+	local u = rib.under
+	local moved = u.c == c and math.sqrt((px - u.x) ^ 2 + (py - u.y) ^ 2) or math.huge
+	if moved > FOOTING_HELD or dt <= 0 or dt > 0.5 then u.at, u.z, u.step = nil, nil, 0 end
+	local z
+	if Terrain and Terrain.HeightBilinear then z = Terrain.HeightBilinear(px, py, floor or u.at or stripZ, nil, true) end
+	local whole = z and Terrain.Exact()
+	if z then
+		u.at, u.atX, u.atY = z, px, py
+	elseif u.at and (px - u.atX) ^ 2 + (py - u.atY) ^ 2 < FOOTING_HELD * FOOTING_HELD then
+		z = u.at
+	else
+		z = stripZ
+	end
+	-- (Nothing underfoot, or a map of 2 yd steps: the strip bridges the one and has the other evened out, and is the
+	-- better of the two beside its own line.)
+	if not whole then
+		local w = (off - 1.5) / 4.5
+		z = stripZ + (z - stripZ) * (w < 0 and 0 or w > 1 and 1 or w)
+	end
+	if u.z then
+		local jump = z - u.z
+		if math.abs(jump) > 3 + 2 * moved then u.step = 0 -- another deck, or into the water
+		elseif math.abs(jump) > 0.15 + 2 * moved then u.step = u.step - jump end
+		u.step = u.step * math.exp(-dt / FOOTING_EASE)
+	end
+	u.c, u.x, u.y, u.z = c, px, py, z
+	return z + u.step
+end
+
 function rib.setupMerge(path, rawSmooth, liveProg, along, dist, px, py, offX, offY)
 	local m = rib.merge
 	m.along, m.offX, m.offY, m.par = along, offX, offY, false
@@ -2612,6 +2663,7 @@ local function drawCamera(width, height, ax, ay, d3, used, markerWhy)
 	local dt = prev and clock - prev or 0
 	lastDraw = clock
 	local c, px, py = playerPosition()
+	if c then px, py = rib.place(c, px, py, d3, dt) end
 	local walk = P.Nav and P.Nav.walk
 	local snapshot, progress = call(walk and walk.WorldTrail)
 	if snapshot ~= bakedOf then bakedOf, bakedPath = snapshot, Trail.BakedPath(snapshot) end
@@ -2703,7 +2755,10 @@ local function drawCamera(width, height, ax, ay, d3, used, markerWhy)
 		-- is the strip's own at the player's place. The floor the arrow follows is the height of the cell under
 		-- the player, which the maps round to 2 yd: up a slope it rises in steps a cell apart, and a trail drawn
 		-- from it hops with every step and hangs above the ground between them.
-		baseZ = profileAt(along)
+		-- Beside the route's line it is the ground under the player that they stand on, not the line's.
+		local stripZ = profileAt(along)
+		baseZ = stripZ and dist and rib.footing(stripZ, dist, c, px, py, call(walk and walk.Floor, c, px, py), dt) or stripZ
+		heights.rise = stripZ and baseZ - stripZ or nil
 		heights.floorSource, heights.floor = "walking-map estimate", baseZ
 		shownOf, shownFloor = nil, nil
 	elseif heights.path then
@@ -3077,7 +3132,7 @@ local RECORD_STEPS = {
 local RECORD_FIELDS = "t,step,facing,markerX,markerY,clamped,valid,shown,distance,isPin,savedPitch,savedDistance,zoom,mouselook,leftButton,playerX,playerY,pinX,pinY,trailPitch,measured"
 -- While the trail's pin is steered: one step, any play, every paint, for how smoothly and how high the trail lies.
 local STEERED_SECONDS = 40
-local STEERED_FIELDS = "t,facing,markerX,markerY,distance,playerX,playerY,floor,pinX,pinY,pinAge,pinFloor,zoom,mouselook,leftButton,speed,trailYaw,trailPitch,lag,old"
+local STEERED_FIELDS = "t,facing,markerX,markerY,distance,playerX,playerY,floor,pinX,pinY,pinAge,pinFloor,zoom,mouselook,leftButton,speed,trailYaw,trailPitch,lag,old,feet,rise"
 local recording
 
 local function flag(v)
@@ -3106,6 +3161,7 @@ local function steeredSample(r, t)
 		GetCameraZoom and GetCameraZoom() or false,
 		flag(IsMouselooking and IsMouselooking()), flag(IsMouseButtonDown and IsMouseButtonDown("LeftButton")),
 		ownSpeed() or false, camState.yaw or false, camState.pitch or false, s.lag, flag(s.old),
+		heights.floor or false, heights.rise or false, -- the ground the trail is drawn from, and over the route's beside it
 	}
 end
 

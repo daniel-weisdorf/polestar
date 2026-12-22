@@ -196,6 +196,88 @@ emit({ yaw = (hi - lo) * f, pitch = (phi - plo) * f })`);
 	assert.ok(out.yaw < 3 && out.pitch < 1, JSON.stringify(out));
 });
 
+// Recorded on 1.60.1: the client gives the player's place to a tenth of a yard, the distance to the pin whole.
+test('running, a place given to a tenth of a yard moves neither the tilt nor the trail in steps', () => {
+	const out = run(`begin()
+local S = Trail.Steer; S.Reset()
+local st, w, h = { pitch = .6, yaw = 0 }, 1600, 900
+local f = Trail.Focal(90, h)
+local cam, seen = {}, {}
+local x, y, lx, ly, d = 0, 0, 0, 0, nil
+local worst, off, last, before = 0, 0, nil, nil
+local function tenth(v) return math.floor(v * 10 + .5) / 10 end
+for i = 1, 300 do
+ lx, ly = x, y
+ x, y = x + 7 / 75 * .8, y + 7 / 75 * .6
+ local p = S.State(); local mx, my
+ if p.x then -- the marker and the distance are a paint behind the place
+  mx, my = Trail.Project(Trail.Camera(0, .6, 24, f, w, h, Trail.PivotHeight(), cam), p.x - lx, p.y - ly, 0)
+  d = math.sqrt((p.x - lx) ^ 2 + (p.y - ly) ^ 2)
+ end
+ local px, py = tenth(x), tenth(y)
+ if S.Place then px, py = S.Place(0, px, py, d, 7, i / 75, 1 / 75) end
+ local yaw, pitch = S.Read(st, 0, px, py, mx, my, d, 24, f, w, h, 0, 0, true, i / 75, 1 / 75)
+ if i > 75 then
+  -- A place on the ground ten yards on, from paint to paint against how the view really moves past it.
+  local gx, gy = x + 10, y
+  local _, sy = Trail.Project(Trail.Camera(yaw, pitch, 24, f, w, h, Trail.PivotHeight(), cam), gx - px, gy - py, 0)
+  local _, ty = Trail.Project(Trail.Camera(0, .6, 24, f, w, h, Trail.PivotHeight(), cam), gx - x, gy - y, 0)
+  local e = sy - ty
+  if last then worst = worst + (e - last) ^ 2; before = (before or 0) + 1 end
+  last = e
+  off = math.max(off, math.abs(px - x), math.abs(py - y))
+ end
+end
+S.Reset()
+emit({ shake = math.sqrt(worst / before), off = off })`);
+	if (process.env.SHOW) console.log('rounded', out);
+	assert.ok(out.shake < 0.6, `shakes ${out.shake} px from paint to paint`);
+	assert.ok(out.off < 0.08, `${out.off} yd off its place`);
+});
+
+// Recorded on 1.60.1: the view spun round, a pin 7 yd off came beside the character, and in a fifth of a second the
+// tilt read from it ran from 33 degrees to under the ground; the trail flew up until the next pin was believed.
+test('a pin come beside the character does not run away with the tilt', () => {
+	const out = run(`begin()
+-- seconds, facing, marker x, y, distance, the player's place from the pin's
+local seen = {
+  {0.000,3.4113,976.2,724.8,8.488,6.665,5.149}, {0.012,3.3288,948.6,716.6,8.401,6.565,5.049}, {0.025,3.2464,923.9,707.9,8.323,6.465,5.049},
+  {0.037,3.1835,899.7,697.4,8.242,6.465,5.049}, {0.050,3.1325,881.7,688.6,8.171,6.365,5.049}, {0.062,3.1050,867.3,679.7,8.097,6.265,5.049},
+  {0.075,3.0854,859.5,673.8,8.032,6.165,5.049}, {0.087,3.0854,853.8,669.2,7.964,6.065,5.049}, {0.100,3.0854,853.4,666.8,7.902,5.965,5.049},
+  {0.112,3.0814,852.8,665.0,7.836,5.865,5.049}, {0.125,3.0736,851.3,662.8,7.775,5.765,5.049}, {0.137,3.0618,848.9,658.8,7.710,5.765,5.049},
+  {0.150,3.0500,845.5,654.6,7.651,5.665,5.049}, {0.162,3.0265,842.1,650.2,7.589,5.565,5.049}, {0.175,3.0029,836.0,644.5,7.532,5.465,5.149},
+  {0.187,2.9676,830.0,638.2,7.473,5.365,5.149}, {0.200,2.9322,821.5,630.5,7.420,5.265,5.149}, {0.212,2.8890,813.1,622.5,7.367,5.165,5.149},
+  {0.225,2.8458,803.4,614.1,7.320,5.065,5.149}, {0.237,2.7987,794.1,605.2,7.274,5.065,5.249}, {0.250,2.7476,784.4,595.8,7.235,4.965,5.249},
+  {0.262,2.7005,774.5,585.4,7.198,4.865,5.249}, {0.275,2.6534,765.9,575.8,7.169,4.765,5.349}, {0.287,2.6181,757.7,565.2,7.142,4.665,5.349},
+  {0.300,2.5866,751.9,557.1,7.122,4.665,5.349}, {0.312,2.5631,746.8,549.1,7.105,4.565,5.449}, {0.325,2.5395,743.0,542.8,7.092,4.465,5.449},
+  {0.337,2.5199,739.3,536.1,7.082,4.465,5.549}, {0.350,2.5042,736.4,530.5,7.075,4.365,5.549}, {0.362,2.4845,733.9,525.2,7.071,4.265,5.649},
+  {0.375,2.4610,731.0,519.1,7.070,4.165,5.649}, {0.387,2.4413,728.2,512.5,7.071,4.165,5.749}, {0.400,2.4217,725.9,506.6,7.075,4.065,5.749},
+  {0.412,2.4021,723.6,500.4,7.083,3.965,5.849}
+}
+local S = Trail.Steer; S.Reset()
+local w, h, f = 2133.33, 1200, Trail.Focal(90, 1200)
+local st = { pitch = .62, yaw = seen[1][2] }
+local put, lo, hi, last = N.bridges.SteerPin, 9, -9, nil
+S.Read(st, 0, 0, 0, nil, nil, nil, 23.94, f, w, h, nil, seen[1][2], true, 0, 1 / 80) -- a pin is put,
+N.bridges.SteerPin = function() return false end -- and left where it is
+local at = S.State()
+local function read(q, now)
+ local _, pitch = S.Read(st, 0, at.x + q[6], at.y + q[7], q[3], q[4], q[5], 23.94, f, w, h, nil, q[2], true, now, 1 / 80)
+ return pitch
+end
+for i = 1, 60 do read(seen[1], i / 80) end
+for i = 1, #seen do
+ last = read(seen[i], 60 / 80 + .0125 + seen[i][1])
+ if last then lo, hi = math.min(lo, last), math.max(hi, last) end
+end
+N.bridges.SteerPin = put
+S.Reset()
+emit({ lo = math.deg(lo), hi = math.deg(hi), last = math.deg(last or -9) })`);
+	if (process.env.SHOW) console.log('beside', out);
+	// The next pin, two paints on, read 26 degrees.
+	assert.ok(out.lo > 20 && out.hi < 40, JSON.stringify(out));
+});
+
 test('trail record watches any play while the pin is steered', () => {
 	const out = run(`begin()
 local R = Polestar.WorldTrail.Render
